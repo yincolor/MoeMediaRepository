@@ -82,7 +82,11 @@
 
             const line = document.createElement('div');
             line.className = 'line';
-            line.innerHTML = `<hr class="aero-classic"><span>${label}</span><hr class="aero-classic">`;
+            const leftRule = document.createElement('hr');
+            const labelEl = document.createElement('span');
+            labelEl.textContent = label;
+            const rightRule = document.createElement('hr');
+            line.append(leftRule, labelEl, rightRule);
             body.appendChild(line);
 
             const container = document.createElement('div');
@@ -206,6 +210,7 @@
         const body = pageBody();
         const recentList = await window.moebox.getRecentVids();
         if (!recentList || recentList.length === 0) {
+            body.innerHTML = '';
             window.Posters.updateEmptyState(body);
             return;
         }

@@ -60,7 +60,7 @@
         },
         volumeValue() {
             const volume = ui.volume();
-            return volume ? volume.querySelector('.volumn-value') : null;
+            return volume ? volume.querySelector('.volume-value') : null;
         },
         buffering() {
             return qs('.control-layer .buffering');
@@ -146,7 +146,10 @@
             : 0;
 
         const input = ui.processInput();
-        if (input) input.value = percent;
+        if (input) {
+            input.value = percent;
+            input.style.setProperty('--progress', `${percent}%`);
+        }
 
         const times = ui.processTimes();
         const currentText = formatTime(currentTime, '00:00:00');
@@ -294,7 +297,7 @@
 
         input.addEventListener('input', () => {
             const video = ui.video();
-            if (!video || !video.duration) return;
+            if (!video || !isFinite(video.duration) || video.duration <= 0) return;
 
             const percent = parseFloat(input.value);
             if (isNaN(percent)) return;
@@ -372,6 +375,7 @@
             } else if (data.type === HlsLib.ErrorTypes.MEDIA_ERROR) {
                 hls.recoverMediaError();
             } else {
+                ui.toggleVisible(ui.buffering(), false);
                 destroyHls();
             }
         });
@@ -396,12 +400,16 @@
 
         destroyHls();
 
+        // 先显示缓冲提示，避免加载期间画面无反馈
+        ui.toggleVisible(ui.buffering(), true);
+
         const HlsLib = window.Hls;
         if (HlsLib && HlsLib.isSupported()) {
             playWithHlsJs(video, m3u8Url, HlsLib);
         } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
             playWithNativeHls(video, m3u8Url);
         } else {
+            ui.toggleVisible(ui.buffering(), false);
             console.error('[play.js] 当前环境既不支持 hls.js，也不支持原生 HLS');
         }
     }
@@ -420,6 +428,7 @@
         bindGamepadEvents();
         window.addEventListener('beforeunload', destroyHls);
 
+        updateProgressBar();
         hideControlComponents();
         showProcessBar();
         startPlay();

@@ -24,7 +24,7 @@
 
   /* ----------------------------- 配置常量 ----------------------------- */
 
-  var LONG_PRESS_DELAY = 500;    // 进入长按状态的判定延时（毫秒）：按下后持续 266ms 仍未抬起，则进入长按状态
+  var LONG_PRESS_DELAY = 500;    // 进入长按状态的判定延时（毫秒）
   var LONG_PRESS_INTERVAL = 200; // 进入长按状态后，长按事件的广播间隔（毫秒）
   var DEBOUNCE_DELAY = 80; // 新增：按钮防抖间隔（毫秒）
 
@@ -152,8 +152,7 @@
       }
 
       pressedMap[k] = true;
-      
-      console.log(`[Gamepad] 发送事件 ${buttonIndex}`);
+
       emit(baseEvent, gamepad, buttonIndex);
       lastPressTimeMap[k] = now; 
 

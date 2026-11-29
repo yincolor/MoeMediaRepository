@@ -12,6 +12,7 @@ const { getAppRoot, userCacheDir } = require('./init.js');
 const {
     getInfosByVidList,
     getPostersByVidList,
+    deletePosterUrl,
     getPlaylistsByVidList,
     getVidsByFilter,
     getGroupNames,
@@ -96,6 +97,12 @@ function registerIpcHandlers({ getMainWindow }) {
                     const win = getMainWindow();
                     if (win && !win.isDestroyed() && win.webContents) {
                         win.webContents.send('update-poster', { vid, filePath });
+                    }
+                },
+                onInvalidPosterUrl: (vid, url, reason) => {
+                    const deleted = deletePosterUrl(vid, url);
+                    if (deleted > 0) {
+                        log.warn('poster', `已从 t_poster 删除失效海报 URL（${reason}）: vid=${vid}, url=${url}`);
                     }
                 }
             }).catch(error => {

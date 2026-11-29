@@ -295,7 +295,7 @@ async function testDetail() {
     })`);
     check('渲染标题', detail.title.includes('测试动画'), detail.title);
     check('渲染站点与剧集按钮', detail.series === 2, `剧集 ${detail.series}`);
-    check('信息行使用 span 安全构建', detail.infoHtml.includes('<span>') && !detail.infoHtml.includes('&lt;'));
+    check('信息行使用 span 安全构建', detail.infoHtml.includes('<span') && !detail.infoHtml.includes('&lt;'));
     await assertFocusKept('detail', ['gp:down', 'gp:right', 'gp:down', 'gp:left', 'gp:up', 'gp:left', 'gp:up']);
     check('无控制台错误', pageErrors.length === 0, pageErrors.join(' | '));
 }

@@ -137,7 +137,15 @@
         posterUpdatesBound = true;
         global.moebox.onUpdatePoster((posterData) => {
             if (!posterData || !posterData.filePath) return;
-            updateCardPoster(posterData.vid, global.utils.pathToFileUrl(posterData.filePath));
+            const posterUrl = global.utils.pathToFileUrl(posterData.filePath);
+            updateCardPoster(posterData.vid, posterUrl);
+
+            // 详情页等非卡片页面使用 <img data-vid>，同样在下载完成后替换为本地海报
+            document.querySelectorAll('img[data-vid]').forEach((img) => {
+                if (String(img.getAttribute('data-vid')) === String(posterData.vid)) {
+                    img.src = posterUrl;
+                }
+            });
         });
     }
 

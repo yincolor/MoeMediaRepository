@@ -30,6 +30,7 @@ function createWindow() {
         autoHideMenuBar: true,
         fullscreen: true,
         show: false,
+        backgroundColor: '#0d0d14',
         icon: path.join(__dirname, './icon.png'),
         webPreferences: {
             preload: path.join(__dirname, '../preload/preload.js'),

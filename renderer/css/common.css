@@ -1,13 +1,14 @@
 /**
  * common.css - 页面共享布局
- * 海报网格、纵向滚动与空状态，供各页面复用，避免重复定义。
+ * 海报网格、滚动与空状态，供各页面复用，避免重复定义。
  */
 
 .card-grid {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(var(--card-width), 1fr));
-    gap: 1.5em;
+    gap: clamp(1em, 1.3vw, 1.6em);
     justify-items: center;
+    align-content: start;
 }
 
 .scroll-y {
@@ -15,14 +16,22 @@
     scrollbar-width: none;
 }
 
+.empty {
+    position: relative;
+}
+
 .empty.empty-center {
     display: flex;
-    justify-content: center;
     align-items: center;
+    justify-content: center;
 }
 
 .empty::after {
     content: attr(data-empty-text);
-    color: #aaa;
-    font-size: 1.2em;
+    display: block;
+    padding: 2em;
+    color: var(--color-text-muted);
+    font-size: 1.1em;
+    letter-spacing: 0.06em;
+    text-align: center;
 }

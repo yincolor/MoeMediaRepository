@@ -200,6 +200,7 @@
             if (!vids || vids.length === 0) {
                 currentPage = 1;
                 window.Posters.render(content(), []);
+                focus.clear();
                 return;
             }
 
@@ -209,6 +210,7 @@
             const infoList = await window.moebox.getInfoListByVidList(vids);
             if (!infoList || infoList.length === 0) {
                 window.Posters.render(content(), []);
+                focus.clear();
                 return;
             }
 
@@ -224,6 +226,7 @@
         } catch (error) {
             console.error('[catalog.js] 更新海报视图失败:', error);
             window.Posters.render(content(), []);
+            focus.clear();
         }
     }
 

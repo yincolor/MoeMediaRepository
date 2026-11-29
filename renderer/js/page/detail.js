@@ -208,23 +208,29 @@
         if (titleEl) titleEl.textContent = info.name || '未知标题';
 
         if (infoEl) {
-            const infoParts = [info.media_type, info.area, info.year]
-                .filter(Boolean);
-            if (info.tags && info.tags.length > 0) {
-                infoParts.push(info.tags.join(','));
-            }
+            const metaParts = [info.media_type, info.area, info.year].filter(Boolean);
+            const tags = Array.isArray(info.tags) ? info.tags.filter(Boolean) : [];
+
             // 逐段用 textContent 构建，避免数据库字段被当作 HTML 解析
             infoEl.textContent = '';
-            infoParts.forEach((part, index) => {
-                if (index > 0) {
-                    const sep = document.createElement('span');
-                    sep.textContent = ' · ';
-                    infoEl.appendChild(sep);
-                }
+            metaParts.forEach((part) => {
                 const span = document.createElement('span');
+                span.className = 'info-chip';
                 span.textContent = part;
                 infoEl.appendChild(span);
             });
+            tags.forEach((tag) => {
+                const span = document.createElement('span');
+                span.className = 'info-tag';
+                span.textContent = tag;
+                infoEl.appendChild(span);
+            });
+            if (metaParts.length === 0 && tags.length === 0) {
+                const span = document.createElement('span');
+                span.className = 'info-chip';
+                span.textContent = '暂无分类信息';
+                infoEl.appendChild(span);
+            }
         }
 
         if (introEl) introEl.textContent = info.intro || '暂无简介';
@@ -271,7 +277,7 @@
         }
     }
 
-    function switchSite(siteName) {
+    function switchSite(siteName, focusIndex = 0) {
         siteItems().forEach((item) => {
             if (item.getAttribute('data-site-name') === siteName) {
                 item.setAttribute('selected', '');
@@ -283,7 +289,7 @@
         currentSite = siteName;
         if (playlists && playlists[currentVid]) {
             seriesData = parsePlayList(playlists[currentVid][siteName]);
-            renderSeriesList(seriesData, 0);
+            renderSeriesList(seriesData, focusIndex);
         }
     }
 
@@ -310,6 +316,10 @@
                     poster.src = posterUrl;
                 }
             });
+            const posterImage = document.querySelector('.poster-container img');
+            if (posterImage) {
+                posterImage.setAttribute('data-vid', String(currentVid));
+            }
 
             playlists = await window.moebox.getPlaylistsListByVidList([currentVid]);
             const sitePlaylists = playlists && playlists[currentVid];
@@ -322,11 +332,10 @@
                     const lastSite = window.Store.getCurrentSite();
                     const lastPlayIndex = parseInt(window.Store.getCurrentPlayIndex(), 10);
                     const initialSite = (lastSite && sites.includes(lastSite)) ? lastSite : sites[0];
-                    switchSite(initialSite);
-
-                    if (!isNaN(lastPlayIndex) && lastPlayIndex >= 0) {
-                        renderSeriesList(seriesData, lastPlayIndex);
-                    }
+                    const initialPlayIndex = Number.isInteger(lastPlayIndex) && lastPlayIndex >= 0
+                        ? lastPlayIndex
+                        : 0;
+                    switchSite(initialSite, initialPlayIndex);
                 }
             }
 
@@ -340,6 +349,7 @@
 
     window.Page.start({
         focus,
+        posterUpdates: true,
         handlers: {
             up: handleUp,
             down: handleDown,

@@ -145,7 +145,20 @@ function getInfosByVidList(vids) {
         SELECT * FROM t_info WHERE vid IN (${placeholders})
     `).all(...vids);
 
-    return rows.map(row => ({
+    // SQLite 的 IN 查询不保证返回顺序，这里按调用方传入的 vid 顺序重排，
+    // 保证目录分页、收藏、历史等界面顺序与查询顺序一致。
+    const rowByVid = new Map(rows.map((row) => [String(row.vid), row]));
+    const orderedRows = [];
+    const seen = new Set();
+    for (const vid of vids) {
+        const key = String(vid);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const row = rowByVid.get(key);
+        if (row) orderedRows.push(row);
+    }
+
+    return orderedRows.map(row => ({
         vid: row.vid,
         media_type: row.media_type || '',
         name: base64Decode(row.name),
@@ -185,6 +198,22 @@ function getPostersByVidList(vids) {
         result[row.vid].push(row.url);
     }
     return result;
+}
+
+/**
+ * 删除指定 vid 下的一条失效海报 URL。
+ * 仅删除 (vid, url) 精确匹配的记录，不影响该 vid 的其他候选海报。
+ * @param {string|number} vid - 影视 ID
+ * @param {string} url - 已确认失效的海报 URL
+ * @returns {number} - 实际删除的行数（0 表示记录已不存在）
+ * @throws {Error} - 数据库连接未初始化时抛出异常
+ */
+function deletePosterUrl(vid, url) {
+    if (!db) throw new Error('数据库连接未初始化');
+    if (vid === undefined || vid === null || !url) return 0;
+
+    const result = db.prepare('DELETE FROM t_poster WHERE vid = ? AND url = ?').run(String(vid), String(url));
+    return result.changes;
 }
 
 /**
@@ -415,6 +444,7 @@ module.exports = {
     base64Decode,
     getInfosByVidList,
     getPostersByVidList,
+    deletePosterUrl,
     getPlaylistsByVidList,
     getVidsByFilter,
     getGroupNames,

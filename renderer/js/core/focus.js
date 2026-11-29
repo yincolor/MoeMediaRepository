@@ -41,7 +41,7 @@
             this.current = element;
             element.classList.add(this.className);
             if (element.scrollIntoView) {
-                element.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+                element.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
             }
             if (this.onChange) {
                 this.onChange(this.current);

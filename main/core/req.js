@@ -31,6 +31,20 @@ function getRandomUA() {
 }
 
 /**
+ * 判断是否为主动取消请求产生的错误。
+ * 取消是正常控制流，不能重试，也不能当作 URL 失效。
+ * @param {Error} error
+ * @returns {boolean}
+ */
+function isCanceledError(error) {
+    if (!error) return false;
+    if (axios.isCancel && axios.isCancel(error)) return true;
+    return error.code === 'ERR_CANCELED' ||
+        error.name === 'CanceledError' ||
+        error.name === 'AbortError';
+}
+
+/**
  * 创建 Axios 实例并配置重试策略
  */
 function createAxiosInstance() {
@@ -55,6 +69,10 @@ function createAxiosInstance() {
             return Math.min(delay, 10000);
         },
         retryCondition: (error) => {
+            // 主动取消（页面跳转、退出等）不重试
+            if (isCanceledError(error)) {
+                return false;
+            }
             if (error.code === 'ENOTFOUND') {
                 return false;
             }
@@ -227,9 +245,23 @@ async function processDomainQueue(domain) {
  * @param {function} callback - 成功回调函数，参数为 ArrayBuffer
  */
 function getAxiosArrayBuffer(url, controller, callback) {
-    const domain = new URL(url).hostname;
-
     return new Promise((resolve, reject) => {
+        if (controller && controller.signal && controller.signal.aborted) {
+            const cancelError = new Error('Request aborted before sending');
+            cancelError.name = 'AbortError';
+            cancelError.code = 'ERR_CANCELED';
+            reject(cancelError);
+            return;
+        }
+
+        let domain;
+        try {
+            domain = new URL(url).hostname;
+        } catch (error) {
+            reject(error);
+            return;
+        }
+
         if (!requestsByDomain[domain]) {
             requestsByDomain[domain] = [];
         }

@@ -151,9 +151,12 @@
             const loc = this.locate(this.focus.current);
             if (!loc) return false;
             const items = this.getLayers()[loc.layerPos].items;
-            const next = loc.idx + step;
-            if (next < 0 || next >= items.length) return false;
-            this.focus.set(items[next]);
+            const rows = CatalogMenu.computeRows(items);
+            const info = CatalogMenu.findRowCol(rows, loc.idx);
+            const row = rows[info.row] || [];
+            const targetCol = info.col + step;
+            if (targetCol < 0 || targetCol >= row.length) return false;
+            this.focus.set(items[row[targetCol]]);
             return true;
         }
 
