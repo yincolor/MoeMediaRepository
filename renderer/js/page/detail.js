@@ -1,9 +1,10 @@
 /**
  * detail.js — detail.html 页面控制器
- * 监听手柄桥接库 (gamepad.js) 发出的自定义事件，实现详情页焦点导航：
+ *
+ * 焦点分区：
  *   - .control-bar（收藏 / 开始播放）
  *   - .site-container（播放来源站点）
- *   - .series-container（剧集列表）
+ *   - .series-container（剧集列表，网格）
  *
  * 功能：
  *   - 展示海报、名称、类型、地区、年份、标签、简介
@@ -15,241 +16,129 @@
 (function () {
     'use strict';
 
-    var GP = GamepadBridge.EVENTS;
+    const focus = new window.FocusController();
 
-    var currentFocused = null;
-    var currentVid = null;
-    var videoInfo = null;
-    var playlists = null;
-    var currentSite = null;
-    var seriesData = null;
-    var siteCfg = null;
+    let currentVid = null;
+    let playlists = null;
+    let currentSite = null;
+    let seriesData = null;
+    let siteCfg = null;
 
-    /* ======================== DOM 查询辅助 ======================== */
+    /* ======================== DOM 查询 ======================== */
 
-    function getControlBarItems() {
-        return Array.from(document.querySelectorAll('.control-bar icon-btn'));
+    function controlBar() {
+        return document.querySelector('.control-bar');
     }
 
-    function getSiteItems() {
-        return Array.from(document.querySelectorAll('.site-container text-btn'));
-    }
-
-    function getSeriesItems() {
-        return Array.from(document.querySelectorAll('.series-container text-btn'));
-    }
-
-    function getSeriesContainer() {
-        return document.querySelector('.series-container');
-    }
-
-    function getSiteContainer() {
+    function siteContainer() {
         return document.querySelector('.site-container');
     }
 
-    /* ======================== 焦点管理 ======================== */
-
-    function setFocus(element) {
-        if (currentFocused) {
-            currentFocused.classList.remove('focus');
-        }
-        if (element) {
-            element.classList.add('focus');
-            currentFocused = element;
-            element.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-        } else {
-            currentFocused = null;
-        }
+    function seriesContainer() {
+        return document.querySelector('.series-container');
     }
 
-    function initFocus() {
-        document.querySelectorAll('.focus').forEach(function (el) {
-            el.classList.remove('focus');
-        });
-        var items = getControlBarItems();
-        if (items.length > 0) {
-            setFocus(items[0]);
-        }
+    function controlBarItems() {
+        return Array.from(document.querySelectorAll('.control-bar icon-btn'));
     }
 
-    /* ======================== 区域判断 ======================== */
-
-    function isControlBarItem(el) {
-        return el && el.tagName === 'ICON-BTN' && el.closest('.control-bar') !== null;
+    function siteItems() {
+        return Array.from(document.querySelectorAll('.site-container text-btn'));
     }
 
-    function isSiteItem(el) {
-        return el && el.tagName === 'TEXT-BTN' && el.closest('.site-container') !== null;
+    function seriesItems() {
+        return Array.from(document.querySelectorAll('.series-container text-btn'));
     }
 
-    function isSeriesItem(el) {
-        return el && el.tagName === 'TEXT-BTN' && el.closest('.series-container') !== null;
-    }
-
-    function isFavoriteButton(el) {
-        return el && el.getAttribute('data-action') === 'toggle_favorite';
-    }
-
-    function isPlayButton(el) {
-        return el && el.getAttribute('data-action') === 'play';
-    }
-
-    /* ======================== 方向移动处理 ======================== */
+    /* ======================== 方向移动 ======================== */
 
     function handleUp() {
-        if (!currentFocused) return;
-
-        if (isSeriesItem(currentFocused)) {
-            var series = getSeriesItems();
-            var container = getSeriesContainer();
-            var columnsInRow = window.utils.getCardContainerChildNumInRow(container);
-            var idx = series.indexOf(currentFocused);
-
-            if (idx < columnsInRow) {
-                var sites = getSiteItems();
-                if (sites.length > 0) {
-                    var siteIdx = Math.min(idx, sites.length - 1);
-                    setFocus(sites[siteIdx]);
-                }
-            } else {
-                setFocus(series[idx - columnsInRow]);
+        if (focus.isIn(seriesContainer())) {
+            if (!focus.moveGrid(seriesContainer(), seriesItems(), 0, -1)) {
+                const index = seriesItems().indexOf(focus.current);
+                focus.moveToGroup(siteItems(), index);
             }
-        } else if (isSiteItem(currentFocused)) {
-            var controls = getControlBarItems();
-            if (controls.length > 0) {
-                var siteIdx = getSiteItems().indexOf(currentFocused);
-                var controlIdx = Math.min(siteIdx, controls.length - 1);
-                setFocus(controls[controlIdx]);
-            }
+            return;
+        }
+
+        if (focus.isIn(siteContainer())) {
+            focus.moveToGroup(controlBarItems(), siteItems().indexOf(focus.current));
         }
     }
 
     function handleDown() {
-        if (!currentFocused) return;
+        if (focus.isIn(controlBar())) {
+            focus.moveToGroup(siteItems(), controlBarItems().indexOf(focus.current));
+            return;
+        }
 
-        if (isControlBarItem(currentFocused)) {
-            var sites = getSiteItems();
-            if (sites.length > 0) {
-                var controlIdx = getControlBarItems().indexOf(currentFocused);
-                var siteIdx = Math.min(controlIdx, sites.length - 1);
-                setFocus(sites[siteIdx]);
-            }
-        } else if (isSiteItem(currentFocused)) {
-            var series = getSeriesItems();
-            var container = getSeriesContainer();
+        if (focus.isIn(siteContainer())) {
+            const series = seriesItems();
             if (series.length === 0) return;
 
-            var columnsInRow = window.utils.getCardContainerChildNumInRow(container);
-            var siteIdx = getSiteItems().indexOf(currentFocused);
-            var seriesIdx = Math.min(siteIdx, columnsInRow - 1);
-            if (seriesIdx >= series.length) seriesIdx = 0;
+            const columns = window.FocusController.getColumns(seriesContainer());
+            focus.moveToItem(series, Math.min(siteItems().indexOf(focus.current), columns - 1));
+            return;
+        }
 
-            setFocus(series[seriesIdx]);
-        } else if (isSeriesItem(currentFocused)) {
-            var series = getSeriesItems();
-            var container = getSeriesContainer();
-            var columnsInRow = window.utils.getCardContainerChildNumInRow(container);
-            var idx = series.indexOf(currentFocused);
-            var newIdx = idx + columnsInRow;
-
-            if (newIdx < series.length) {
-                setFocus(series[newIdx]);
-            }
+        if (focus.isIn(seriesContainer())) {
+            focus.moveGrid(seriesContainer(), seriesItems(), 0, 1);
         }
     }
 
     function handleLeft() {
-        if (!currentFocused) return;
-
-        if (isControlBarItem(currentFocused)) {
-            var items = getControlBarItems();
-            var idx = items.indexOf(currentFocused);
-            if (idx > 0) {
-                setFocus(items[idx - 1]);
-            }
-        } else if (isSiteItem(currentFocused)) {
-            var items = getSiteItems();
-            var idx = items.indexOf(currentFocused);
-            if (idx > 0) {
-                setFocus(items[idx - 1]);
-            }
-        } else if (isSeriesItem(currentFocused)) {
-            var items = getSeriesItems();
-            var idx = items.indexOf(currentFocused);
-            if (idx > 0) {
-                setFocus(items[idx - 1]);
-            }
-        }
+        moveInCurrentGroup(-1);
     }
 
     function handleRight() {
-        if (!currentFocused) return;
-
-        if (isControlBarItem(currentFocused)) {
-            var items = getControlBarItems();
-            var idx = items.indexOf(currentFocused);
-            if (idx < items.length - 1) {
-                setFocus(items[idx + 1]);
-            }
-        } else if (isSiteItem(currentFocused)) {
-            var items = getSiteItems();
-            var idx = items.indexOf(currentFocused);
-            if (idx < items.length - 1) {
-                setFocus(items[idx + 1]);
-            }
-        } else if (isSeriesItem(currentFocused)) {
-            var items = getSeriesItems();
-            var idx = items.indexOf(currentFocused);
-            if (idx < items.length - 1) {
-                setFocus(items[idx + 1]);
-            }
-        }
+        moveInCurrentGroup(1);
     }
 
-    /* ======================== 确认键处理 ======================== */
+    function currentGroup() {
+        if (focus.isIn(controlBar())) return { container: controlBar(), items: controlBarItems() };
+        if (focus.isIn(siteContainer())) return { container: siteContainer(), items: siteItems() };
+        if (focus.isIn(seriesContainer())) return { container: seriesContainer(), items: seriesItems() };
+        return null;
+    }
+
+    function moveInCurrentGroup(step) {
+        const group = currentGroup();
+        if (!group) return;
+        focus.moveGrid(group.container, group.items, step, 0);
+    }
+
+    /* ======================== 确认 / 返回 ======================== */
 
     function handleConfirm() {
-        if (!currentFocused) return;
+        const element = focus.current;
+        if (!element) return;
 
-        if (isFavoriteButton(currentFocused)) {
-            console.log('[detail.js] 点击收藏按钮');
+        const action = element.getAttribute('data-action');
+        if (action === 'toggle_favorite') {
             toggleFavorite();
             return;
         }
-
-        if (isPlayButton(currentFocused)) {
-            console.log('[detail.js] 点击开始播放按钮');
-            if (!currentSite) {
-                console.log('[detail.js] 未找到当前选中的站点');
-                return;
-            }
-            if (seriesData && seriesData.length > 0) {
+        if (action === 'play') {
+            if (currentSite && seriesData && seriesData.length > 0) {
                 playSeries(0);
             }
             return;
         }
 
-        if (isSiteItem(currentFocused)) {
-            var siteName = currentFocused.getAttribute('data-site-name');
-            console.log('[detail.js] 切换站点:', siteName);
-            switchSite(siteName);
+        if (focus.isIn(siteContainer())) {
+            switchSite(element.getAttribute('data-site-name'));
             return;
         }
 
-        if (isSeriesItem(currentFocused)) {
-            var seriesIdx = getSeriesItems().indexOf(currentFocused);
-            if (seriesData && seriesData[seriesIdx]) {
-                playSeries(seriesIdx);
+        if (focus.isIn(seriesContainer())) {
+            const seriesIndex = seriesItems().indexOf(element);
+            if (seriesData && seriesData[seriesIndex]) {
+                playSeries(seriesIndex);
             }
-            return;
         }
-
-        currentFocused.click();
-        console.log('[detail.js] 点击元素', currentFocused);
     }
 
     function handleBack() {
-        console.log('[detail.js] 返回键被按下');
         window.utils.backPage();
     }
 
@@ -257,50 +146,34 @@
 
     function toggleFavorite() {
         if (!currentVid) return;
-        if (window.utils.isFavoriteVid(currentVid)) {
-            window.utils.delFavoriteVid(currentVid);
-            console.log('[detail.js] 已取消收藏 vid:', currentVid);
+        if (window.Store.isFavoriteVid(currentVid)) {
+            window.Store.delFavoriteVid(currentVid);
         } else {
-            window.utils.addFavoriteVid(currentVid);
-            console.log('[detail.js] 已收藏 vid:', currentVid);
+            window.Store.addFavoriteVid(currentVid);
         }
         updateFavoriteButtonState();
     }
 
     function updateFavoriteButtonState() {
-        var btn = document.querySelector('.favorite-btn');
-        if (!btn) return;
-        var isFavorite = !!currentVid && window.utils.isFavoriteVid(currentVid);
-        btn.setAttribute('icon-name', isFavorite ? '已收藏' : '未收藏');
-        btn.textContent = isFavorite ? '已收藏' : '未收藏';
+        const button = document.querySelector('.favorite-btn');
+        if (!button) return;
+        const isFavorite = !!currentVid && window.Store.isFavoriteVid(currentVid);
+        const label = isFavorite ? '已收藏' : '未收藏';
+        button.setAttribute('icon-name', label);
+        button.textContent = label;
     }
 
-    function playSeries(seriesIdx) {
-        var item = seriesData[seriesIdx];
+    function playSeries(seriesIndex) {
+        const item = seriesData[seriesIndex];
         if (!item) return;
-        console.log('[detail.js] 播放剧集:', item.name, item.url);
+
         localStorage.setItem('playingM3U8Url', item.url);
-        window.utils.setCurrentSite(currentSite);
-        window.utils.setCurrentPlayIndex(seriesIdx);
+        window.Store.setCurrentSite(currentSite);
+        window.Store.setCurrentPlayIndex(seriesIndex);
         if (currentVid) {
-            window.utils.addHistoryObject(currentVid, currentSite, seriesIdx);
+            window.Store.addHistoryObject(currentVid, currentSite, seriesIndex);
         }
         window.utils.gotoPage('detail.html', 'play.html');
-    }
-
-    /* ======================== 事件绑定 ======================== */
-
-    function bindGamepadEvents() {
-        window.addEventListener(GP.UP, handleUp);
-        window.addEventListener(GP.UP_LONG, handleUp);
-        window.addEventListener(GP.DOWN, handleDown);
-        window.addEventListener(GP.DOWN_LONG, handleDown);
-        window.addEventListener(GP.LEFT, handleLeft);
-        window.addEventListener(GP.LEFT_LONG, handleLeft);
-        window.addEventListener(GP.RIGHT, handleRight);
-        window.addEventListener(GP.RIGHT_LONG, handleRight);
-        window.addEventListener(GP.CONFIRM, handleConfirm);
-        window.addEventListener(GP.BACK, handleBack);
     }
 
     /* ======================== 播放链接解析 ======================== */
@@ -313,44 +186,45 @@
      */
     function parsePlayList(urlListStr) {
         if (!urlListStr) return [];
-        var groups = urlListStr.split('$$$');
-        var result = [];
-        for (var i = 0; i < groups.length; i++) {
-            var group = groups[i].trim();
-            if (!group) continue;
-            var episodes = group.split('#');
-            for (var j = 0; j < episodes.length; j++) {
-                var episode = episodes[j].trim();
-                if (!episode) continue;
-                var parts = episode.split('$');
-                if (parts.length >= 2) {
-                    var name = parts[0].trim();
-                    var url = parts[1].trim();
-                    if (url && url.toLowerCase().endsWith('.m3u8')) {
-                        result.push({ name: name, url: url });
-                    }
-                }
-            }
-        }
-        return result;
+
+        return urlListStr.split('$$$')
+            .flatMap((group) => group.split('#'))
+            .map((episode) => episode.trim().split('$'))
+            .filter((parts) => parts.length >= 2)
+            .map(([name, url]) => ({
+                name: name.trim(),
+                url: (url || '').trim()
+            }))
+            .filter((item) => item.url && item.url.toLowerCase().endsWith('.m3u8'));
     }
 
     /* ======================== 渲染 ======================== */
 
     function renderVideoInfo(info) {
-        var titleEl = document.querySelector('.page-header .title');
-        var infoEl = document.querySelector('.page-header .info');
-        var introEl = document.querySelector('.page-header .intro');
+        const titleEl = document.querySelector('.page-header .title');
+        const infoEl = document.querySelector('.page-header .info');
+        const introEl = document.querySelector('.page-header .intro');
 
         if (titleEl) titleEl.textContent = info.name || '未知标题';
 
         if (infoEl) {
-            var infoParts = [];
-            if (info.media_type) infoParts.push(info.media_type);
-            if (info.area) infoParts.push(info.area);
-            if (info.year) infoParts.push(info.year);
-            if (info.tags && info.tags.length > 0) infoParts.push(info.tags.join(','));
-            infoEl.innerHTML = infoParts.join('<span> · </span>');
+            const infoParts = [info.media_type, info.area, info.year]
+                .filter(Boolean);
+            if (info.tags && info.tags.length > 0) {
+                infoParts.push(info.tags.join(','));
+            }
+            // 逐段用 textContent 构建，避免数据库字段被当作 HTML 解析
+            infoEl.textContent = '';
+            infoParts.forEach((part, index) => {
+                if (index > 0) {
+                    const sep = document.createElement('span');
+                    sep.textContent = ' · ';
+                    infoEl.appendChild(sep);
+                }
+                const span = document.createElement('span');
+                span.textContent = part;
+                infoEl.appendChild(span);
+            });
         }
 
         if (introEl) introEl.textContent = info.intro || '暂无简介';
@@ -364,45 +238,41 @@
     }
 
     function renderSiteList(sites) {
-        var siteContainer = getSiteContainer();
-        if (!siteContainer) return;
+        const container = siteContainer();
+        if (!container) return;
 
-        siteContainer.innerHTML = '';
-
-        sites.forEach(function (site, index) {
-            var button = document.createElement('text-btn');
+        container.innerHTML = '';
+        sites.forEach((site, index) => {
+            const button = document.createElement('text-btn');
             button.textContent = getSiteTitleBySiteName(site);
             button.setAttribute('data-site-name', site);
             if (index === 0) {
                 button.setAttribute('selected', '');
             }
-            siteContainer.appendChild(button);
+            container.appendChild(button);
         });
     }
 
     function renderSeriesList(series, focusIndex) {
-        var seriesContainer = getSeriesContainer();
-        if (!seriesContainer) return;
+        const container = seriesContainer();
+        if (!container) return;
 
-        seriesContainer.innerHTML = '';
-
-        series.forEach(function (item, index) {
-            var button = document.createElement('text-btn');
+        container.innerHTML = '';
+        series.forEach((item, index) => {
+            const button = document.createElement('text-btn');
             button.textContent = item.name;
             button.setAttribute('data-index', index);
-            seriesContainer.appendChild(button);
+            container.appendChild(button);
         });
 
-        var seriesItems = getSeriesItems();
-        if (seriesItems.length > 0) {
-            var target = Math.min(focusIndex || 0, seriesItems.length - 1);
-            setFocus(seriesItems[target]);
+        const items = seriesItems();
+        if (items.length > 0) {
+            focus.moveToItem(items, focusIndex || 0);
         }
     }
 
     function switchSite(siteName) {
-        var siteItems = getSiteItems();
-        siteItems.forEach(function (item) {
+        siteItems().forEach((item) => {
             if (item.getAttribute('data-site-name') === siteName) {
                 item.setAttribute('selected', '');
             } else {
@@ -411,10 +281,8 @@
         });
 
         currentSite = siteName;
-
         if (playlists && playlists[currentVid]) {
-            var urlListStr = playlists[currentVid][siteName];
-            seriesData = parsePlayList(urlListStr);
+            seriesData = parsePlayList(playlists[currentVid][siteName]);
             renderSeriesList(seriesData, 0);
         }
     }
@@ -422,9 +290,7 @@
     /* ======================== 数据加载 ======================== */
 
     async function loadVideoDetail() {
-        currentVid = window.utils.getCurrentVid();
-        console.log('[detail.js] 当前影视 vid:', currentVid);
-
+        currentVid = window.Store.getCurrentVid();
         if (!currentVid) {
             console.error('[detail.js] 未找到 vid');
             return;
@@ -432,33 +298,32 @@
 
         try {
             siteCfg = await window.moebox.getSiteCfg();
-            console.log('[detail.js] 获取站点配置:', siteCfg);
 
-            var infoList = await window.moebox.getInfoListByVidList([currentVid]);
+            const infoList = await window.moebox.getInfoListByVidList([currentVid]);
             if (infoList && infoList.length > 0) {
-                videoInfo = infoList[0];
-                renderVideoInfo(videoInfo);
+                renderVideoInfo(infoList[0]);
             }
 
-            window.utils.getPosterObjectUrl([currentVid], function (vid, objectUrl) {
-                var posterContainer = document.querySelector('.poster-container img');
-                if (posterContainer && objectUrl) {
-                    posterContainer.src = objectUrl;
+            window.utils.getPosterObjectUrl([currentVid], (vid, posterUrl) => {
+                const poster = document.querySelector('.poster-container img');
+                if (poster && posterUrl) {
+                    poster.src = posterUrl;
                 }
             });
 
             playlists = await window.moebox.getPlaylistsListByVidList([currentVid]);
-            if (playlists[currentVid]) {
-                var sites = Object.keys(playlists[currentVid]);
+            const sitePlaylists = playlists && playlists[currentVid];
+            if (sitePlaylists) {
+                const sites = Object.keys(sitePlaylists);
                 if (sites.length > 0) {
                     renderSiteList(sites);
 
                     // 从观看历史进入时，恢复上次的站点与剧集
-                    var lastSite = window.utils.getCurrentSite();
-                    var lastPlayIndex = parseInt(window.utils.getCurrentPlayIndex(), 10);
-                    var initialSite = (lastSite && sites.includes(lastSite)) ? lastSite : sites[0];
-
+                    const lastSite = window.Store.getCurrentSite();
+                    const lastPlayIndex = parseInt(window.Store.getCurrentPlayIndex(), 10);
+                    const initialSite = (lastSite && sites.includes(lastSite)) ? lastSite : sites[0];
                     switchSite(initialSite);
+
                     if (!isNaN(lastPlayIndex) && lastPlayIndex >= 0) {
                         renderSeriesList(seriesData, lastPlayIndex);
                     }
@@ -473,15 +338,19 @@
 
     /* ======================== 启动 ======================== */
 
-    function init() {
-        initFocus();
-        bindGamepadEvents();
-        loadVideoDetail();
-    }
-
-    if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', init);
-    } else {
-        init();
-    }
+    window.Page.start({
+        focus,
+        handlers: {
+            up: handleUp,
+            down: handleDown,
+            left: handleLeft,
+            right: handleRight,
+            confirm: handleConfirm,
+            back: handleBack
+        },
+        init: async () => {
+            focus.moveToItem(controlBarItems(), 0);
+            await loadVideoDetail();
+        }
+    });
 })();

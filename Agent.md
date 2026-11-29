@@ -9,7 +9,7 @@
 - **项目名称**：MoeMediaRepository
 - **项目中文名称**：萌萌影视仓库
 - **语言**：Javascript CSS HTML
-- **框架**：Electron 42.11.3
+- **框架**：Electron 45
 - **构建**：electron-builder
 - **风格约束**：优先使用 ECMAScript 2026 规范API
 

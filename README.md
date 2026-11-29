@@ -1,67 +1,78 @@
 # MoeMediaRepository · 萌萌影视仓库
 
-基于 Electron 的 PC 桌面在线影视剧播放器。提供影视库浏览、筛选、详情查看、多站点 / 多剧集切换、HLS 流媒体播放、海报缓存、观看历史与每日增量数据更新。
+基于 Electron 的 PC 桌面在线影视剧播放器。提供影视库浏览、筛选、详情查看、多站点 / 多剧集切换、HLS 流媒体播放、海报缓存、观看历史与每日增量数据更新。界面以「手柄 / 键盘焦点导航」为核心，适合大屏与遥控器操作。
 
 ## 功能特性
 
-- 影视库浏览：分类、年份、地区、标签、字母等条件筛选
+- 影视库浏览：分类、年份、地区、标签、字母等条件筛选，支持分页
+- 目录页记忆：已确认的筛选条件与上次浏览到的卡片会持久化，从详情页返回后继续浏览
 - 详情页：海报、简介、演员 / 导演 / 编剧、多播放来源站点与剧集列表切换
-- 播放页：使用 [hls.js](https://github.com/video-dev/hls.js) 播放 m3u8 HLS 流媒体（不支持时回退原生 HLS）
+- 播放页：使用本地内置的 [hls.js](https://github.com/video-dev/hls.js) 播放 m3u8 HLS 流媒体（不支持时回退原生 HLS）
 - 收藏与观看历史（localStorage 持久化）
 - 海报图片按需下载并缓存到本地，缺失海报异步补下并推送渲染进程
 - 每日增量更新：独立 worker 线程下载 → 解压 → 解析 → 写库，不阻塞主进程 / 渲染进程
-- 游戏手柄 / 键盘模拟导航（TV 风格操作）
+- 一周更新页渐进渲染：影视信息分块拉取、先展示卡片再异步补海报
+- 游戏手柄 / 键盘模拟导航（TV 风格操作），焦点唯一性自愈与自动收敛
 
 ## 技术栈
 
 | 类别 | 技术 |
 | --- | --- |
-| 框架 | Electron 42 |
+| 框架 | Electron 45 |
 | 数据库 | better-sqlite3（WAL 模式） |
 | 网络 | axios + axios-retry |
-| 流媒体 | hls.js 1.7.3（本地内置） |
-| 压缩 | node:zlib（gzip）、node-liblzma（xz） |
+| 流媒体 | hls.js（本地内置 `renderer/js/hls/hls.min.js`） |
+| 压缩 | `node:zlib`（增量数据 gzip）、`xz-decompress`（WASM，初始数据库 xz） |
 | 构建 | electron-builder |
 
 ## 目录结构
 
 ```
 .
-├── main/                      # 主进程
-│   ├── main.js                #   入口：窗口、IPC、数据库初始化、更新调度
-│   ├── config.js              #   共享配置（常量、路径、workerData）
-│   ├── core/                  #   主进程与更新线程共用模块
-│   │   ├── log.js             #     日志（main_*.log / update_*.log 分文件）
-│   │   ├── compress.js        #     gzip 压缩/解压
-│   │   ├── lzma.js            #     xz 压缩/解压（测试用）
-│   │   ├── req.js             #     axios 网络请求封装
-│   │   ├── rootpath.js        #     项目根路径
-│   │   └── schedule.js        #     更新调度纯函数
+├── main/                        # 主进程
+│   ├── main.js                  #   入口：应用生命周期、窗口创建、启动流程
+│   ├── init.js                  #   初始化：目录/日志/配置复制、数据库准备、更新线程与清理
+│   ├── ipc.js                   #   IPC 注册（页面跳转、查询、海报下载任务等）
+│   ├── config.js                #   共享配置（常量、路径、workerData）
+│   ├── core/                    #   主进程与 worker 共用模块
+│   │   ├── log.js               #     日志（main_*.log / update_*.log 分文件）
+│   │   ├── compress.js          #     gzip 压缩 / 解压
+│   │   ├── xz.js                #     xz 流式解压 + SQLite 文件头校验
+│   │   ├── lzma.js              #     xz 压缩/解压（可选，懒加载 node-liblzma）
+│   │   ├── req.js               #     axios 网络请求封装
+│   │   ├── rootpath.js          #     项目根路径
+│   │   └── schedule.js          #     更新调度纯函数
 │   ├── db/
-│   │   ├── sql.js             #     数据库连接与查询
-│   │   └── update.js          #     增量数据清洗与写库
+│   │   ├── sql.js               #     数据库连接与查询
+│   │   └── update.js            #     增量数据清洗与写库
 │   ├── poster/
-│   │   └── poster.js          #     海报缓存与下载
+│   │   └── poster.js            #     海报缓存与下载
 │   └── worker/
-│       └── update-worker.js   #     更新线程（worker_threads）
+│       ├── decompress-worker.js #     首次运行解压初始数据库（不阻塞主进程）
+│       └── update-worker.js     #     每日增量更新线程
 ├── preload/
-│   └── preload.js             # contextBridge 暴露 window.moebox API
-├── renderer/                  # 渲染进程
-│   ├── css/                   #   Theme.css 统一样式
+│   └── preload.js               # contextBridge 暴露 window.moebox API
+├── renderer/                    # 渲染进程
+│   ├── css/                     #   Theme.css（主题/组件）、common.css（共享布局）
 │   ├── js/
-│   │   ├── components/        #   icon-btn / poster-card / text-btn 组件
-│   │   ├── hls/               #   hls.js 1.7.3
-│   │   ├── page/              #   各页面控制器
-│   │   ├── gamepad.js         #   手柄事件桥接
-│   │   ├── keyboard_simulate.js
-│   │   └── utils.js
-│   ├── img/                   #   图标资源
-│   └── page/                  #   home / catalog / detail / history / play / update
-├── tests/                     # 单元测试（node:test）
-├── media.db.gz                # 初始数据库压缩包（首次运行解压到用户数据目录）
-├── site_cfg.json              # 站点配置（site_name → title 映射）
-├── sql_cfg.json               # 数据库表结构定义
-├── update_url_prefix          # 更新源 URL 前缀
+│   │   ├── core/                #   渲染进程共享核心
+│   │   │   ├── focus.js         #     FocusController：焦点模型 / 列表与网格移动 / 自愈
+│   │   │   ├── posters.js       #     海报卡片渲染、批量填充、下载完成更新
+│   │   │   ├── page.js          #     页面启动流程（DOM ready → 绑定 → init）
+│   │   │   └── store.js         #     localStorage 状态（收藏/历史/筛选/浏览位置）
+│   │   ├── components/          #   icon-btn / poster-card / text-btn 组件
+│   │   ├── hls/                 #   hls.js（hls.min.js）
+│   │   ├── page/                #   各页面控制器（catalog 的筛选弹窗独立为 catalog-menu.js）
+│   │   ├── gamepad.js           #   手柄事件桥接
+│   │   ├── keyboard_simulate.js #   键盘 → 手柄事件模拟
+│   │   └── utils.js             #   网格列数、海报路径、页面导航等纯工具
+│   ├── img/                     #   图标与默认海报
+│   └── page/                    #   loading / home / catalog / detail / history / play / update
+├── tests/                       # Electron 无头端到端冒烟测试
+├── media.db.xz                  # 初始数据库压缩包（首次运行解压；打包时放到可执行文件同级）
+├── site_cfg.json                # 站点配置（site_name → 标题映射）
+├── sql_cfg.json                 # 数据库表结构定义
+├── update_url_prefix            # 更新源 URL 前缀
 └── package.json
 ```
 
@@ -75,12 +86,15 @@ npm install
 npm start
 ```
 
-首次启动会：
+首次启动流程：
 
-1. 在用户数据目录下创建 `db/`、`logs/`、`tmp/` 等目录；
-2. 将 `media.db.gz` 解压为初始数据库 `media.db`；
-3. 复制 `update_url_prefix` 到用户数据目录；
-4. 读取数据库中最新的记录更新时间（`t_info.time` 的 `MAX(time)`）判断是否到期，按需启动更新线程。
+1. 主进程立即创建窗口并加载 `loading.html`，同时并行准备数据库；
+2. 在用户数据目录下创建 `db/`、`logs/`、`tmp/` 等目录，并复制 `update_url_prefix`；
+3. 若数据库不存在，则在 worker 线程中把项目根目录的 `media.db.xz` 流式解压为 `db/media.db`：
+   - 先写入 `media.db.tmp`，完成后校验前 16 字节是否为 `SQLite format 3\0`，再原子重命名；
+   - 失败时删除临时文件并在 loading 页显示错误；
+4. 数据库就绪后加载 `home.html`；已存在数据库时直接进入首页；
+5. 读取 `t_info.time` 的 `MAX(time)` 判断是否到期，按需启动更新线程。
 
 ### 运行期数据位置（Linux）
 
@@ -88,6 +102,8 @@ npm start
 | --- | --- |
 | 用户数据 | `~/.config/MoeMediaRepository/` |
 | 数据库 | `~/.config/MoeMediaRepository/db/media.db` |
+| 初始数据库来源（开发） | `<项目根>/media.db.xz` |
+| 初始数据库来源（打包） | `<可执行文件目录>/media.db.xz` |
 | 日志 | `~/.config/MoeMediaRepository/logs/main_*.log`、`update_*.log` |
 | 更新前缀 | `~/.config/MoeMediaRepository/update_url_prefix` |
 | 海报缓存 | `<系统缓存目录>/MoeMediaRepository/poster/` |
@@ -161,6 +177,37 @@ npm start
 - 失败每 `UPDATE_INTERVAL_MS` 重试一次，超过 `UPDATE_MAX_RETRIES` 后放弃并退出线程；
 - 更新成功后线程退出，下次启动应用时再次检测。
 
+## 渲染进程架构
+
+### 焦点与页面生命周期
+
+- `core/focus.js`：`FocusController` 统一维护「同一时刻只有一个 `.focus`」：
+  - `set / clear / moveList / moveGrid / moveToItem / moveToGroup`；
+  - `clampIndex` 收敛非法下标；
+  - `recoverFocus` 在焦点元素被移除后自愈；
+  - `validateFocus` 在每次 `set` 后收敛重复焦点；
+  - `bindGamepad` 绑定 `gp:*` 事件（含长按），处理器执行前先自愈。
+- `core/page.js`：`Page.start({ focus, handlers, posterUpdates, init })` 统一页面启动顺序。
+- `core/posters.js`：海报卡片创建、渲染、批量填充 URL；`fillPosterUrlsLater` 在下一帧再请求海报，保证卡片优先展示。
+- `core/store.js`：`window.Store` 集中管理 localStorage：收藏、观看历史、当前播放上下文、目录筛选条件、目录浏览位置。
+- `utils.js`：只保留纯工具（网格列数、海报路径转换、页面导航、DOM ready）。
+
+### 页面控制器
+
+| 页面 | 控制器 | 说明 |
+| --- | --- | --- |
+| loading.html | — | 启动等待页，数据库失败时原地显示错误 |
+| home.html | `page/home.js` | 收藏列表 + 标题栏导航 |
+| catalog.html | `page/catalog.js` + `page/catalog-menu.js` | 海报网格与分页；筛选弹窗独立成类 |
+| detail.html | `page/detail.js` | 影视详情、站点/剧集切换、收藏 |
+| history.html | `page/history.js` | 观看历史列表 |
+| update.html | `page/update.js` | 一周更新，按天分组、分块渐进渲染 |
+| play.html | `page/play.js` | HLS 播放与播放控制 |
+
+目录页状态：
+- 筛选条件仅在点「确认筛选条件」时写入 `Store.catalogFilter`，关闭弹窗放弃未确认选择；
+- 进入详情前记录 `Store.catalogPosition = { vid, page }`，返回目录页时一次性恢复焦点到该卡片（最多回补 20 页数据）。
+
 ## 渲染进程 API
 
 `preload.js` 通过 `contextBridge` 暴露 `window.moebox`：
@@ -168,33 +215,39 @@ npm start
 | 方法 | 说明 |
 | --- | --- |
 | `getInfoListByVidList(vids)` | 查询影视信息 |
-| `getPosterFilePathListByVids(vids)` | 获取已缓存海报本地路径 |
+| `getPosterFilePathListByVids(vids)` | 获取已缓存海报本地路径（不等待下载） |
 | `getPlaylistsListByVidList(vids)` | 获取播放链接映射 |
-| `getVidsByFilter(filter, page, pageSize)` | 条件筛选影视 ID |
+| `getVidsByFilter(filter, pageIndex, pageSize)` | 条件筛选影视 ID |
 | `getGroupNames()` | 获取影视类型列表 |
 | `getSiteCfg()` | 获取站点配置 |
 | `getRecentVids()` | 获取最近更新列表 |
 | `onUpdatePoster(cb)` | 监听海报下载完成推送 |
+| `onDbInitFailed(cb)` | 监听数据库初始化失败（loading 页使用） |
 | `gotoPage(oldPage, newPage)` | 页面跳转 |
 | `backPage()` | 返回上一页 |
-| `appIsPackaged()` | 是否已打包 |
 | `quit()` | 退出应用 |
 
 ## 输入控制
 
-- 手柄：通过 `gamepad.js` 发出 `gp:up` / `gp:down` / `gp:left` / `gp:right` / `gp:confirm` / `gp:back` 及对应长按事件。
-- 键盘：`keyboard_simulate.js` 模拟上述手柄事件。
+- 手柄：`gamepad.js` 发出 `gp:up` / `gp:down` / `gp:left` / `gp:right` / `gp:confirm` / `gp:back` 及对应长按事件。
+- 键盘：`keyboard_simulate.js` 将按键模拟为上述手柄事件（开发与打包环境均启用）。
 - 播放页支持：确认键播放 / 暂停，左右键快退 / 快进 5 秒，长按连续时移，上下键调节音量，返回键回上一页。
 
 ## 测试
 
 ```bash
-npm run test:unit
-# 等价于
-node --test tests/*.test.js
+npm test
 ```
 
-测试覆盖：日志、lzma、网络请求模块、数据库查询、增量更新写库等。
+使用 Electron 无头模式（`--headless --no-sandbox --disable-gpu`）加载各页面，注入桩 `window.moebox` 与预置 localStorage，覆盖：
+
+- loading / home / history / update / catalog / detail / play 页面加载与渲染；
+- 焦点唯一性、方向键导航、单卡片边界、焦点丢失自愈、重复焦点收敛；
+- 目录筛选弹窗开合与内部层级导航；
+- 筛选条件持久化、浏览位置恢复；
+- 一周更新页在「海报请求未完成时」卡片与焦点已就绪。
+
+测试不依赖真实数据库与网络。构建产物通过 `build.files` 排除 `tests/`。
 
 ## 打包
 
@@ -202,7 +255,11 @@ node --test tests/*.test.js
 npm run build:linux
 ```
 
-使用 electron-builder 打包，产物输出到 `dist/`（如 `dist/moemedia-0.2.0.tar.gz`）。初始数据库 `media.db.gz`、`site_cfg.json`、`sql_cfg.json`、`update_url_prefix` 会作为 `extraResources` 随包分发。
+使用 electron-builder 打包，产物输出到 `dist/`。
+
+- `media.db.xz` 通过 `extraFiles` 放到**可执行文件同级目录**（首次运行解压到用户数据目录）；
+- `sql_cfg.json`、`site_cfg.json`、`update_url_prefix` 通过 `extraResources` 放入 `resources/`；
+- 开发依赖与测试目录不随包分发。
 
 ## 许可证
 

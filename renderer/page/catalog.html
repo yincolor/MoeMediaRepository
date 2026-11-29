@@ -5,17 +5,23 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Document</title>
     <link rel="stylesheet" href="../css/Theme.css">
+    <link rel="stylesheet" href="../css/common.css">
     <script src="../js/components/icon_btn.js"></script>
     <script src="../js/components/text_btn.js"></script>
     <script src="../js/components/poster_card.js"></script>
     <script src="../js/utils.js"></script>
+    <script src="../js/core/store.js"></script>
+    <script src="../js/core/focus.js"></script>
+    <script src="../js/core/page.js"></script>
+    <script src="../js/page/catalog-menu.js"></script>
+    <script src="../js/core/posters.js"></script>
     <script src="../js/gamepad.js"></script>
     <script src="../js/keyboard_simulate.js"></script>
     <script src="../js/page/catalog.js"></script>
 </head>
 <body>
     <div class="page">
-        <div class="content" data-empty-text="没有符合条件的影视"></div>
+        <div class="content card-grid scroll-y empty-center" data-empty-text="没有符合条件的影视"></div>
         <dialog id="catalog-menu">
             <section class="btn-row">
                 <icon-btn data-action="close_dialog" icon-name="关闭" icon-size="1em">关闭弹窗</icon-btn>
@@ -94,23 +100,7 @@
             flex: 1 1 auto;
             min-height: 0px;
             min-width: 0px;
-            display: grid;
-            grid-template-columns: repeat(auto-fill, minmax(var(--card-width), 1fr));
-            gap: 1.5em;
             padding: 2em;
-            justify-items: center;
-            overflow-y: scroll;
-            scrollbar-width: none;
-        }
-        .content.empty{
-            display: flex;
-            justify-content: center;
-            align-items: center;
-        }
-        .content.empty::after{
-            content: attr(data-empty-text);
-            color: #aaa;
-            font-size: 1.2em;
         }
         #catalog-menu:not([open]){
             display: none;

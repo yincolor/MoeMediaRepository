@@ -6,10 +6,15 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>主页</title>
     <link rel="stylesheet" href="../css/Theme.css">
+    <link rel="stylesheet" href="../css/common.css">
     <script src="../js/components/icon_btn.js"></script>
     <script src="../js/components/poster_card.js"></script>
 
     <script src="../js/utils.js"></script>
+    <script src="../js/core/store.js"></script>
+    <script src="../js/core/focus.js"></script>
+    <script src="../js/core/page.js"></script>
+    <script src="../js/core/posters.js"></script>
     <script src="../js/gamepad.js"></script>
     <script src="../js/keyboard_simulate.js"></script>
     <script src="../js/page/home.js"></script>
@@ -26,7 +31,7 @@
             <div class="titlebar-spacer"></div>
             <icon-btn class="item" data-action="exit_app" icon-name="登出">退出软件</icon-btn>
         </div>
-        <div class="page-body" data-empty-text="没有收藏，请添加"></div>
+        <div class="page-body card-grid scroll-y empty-center" data-empty-text="没有收藏，请添加"></div>
     </div>
 
     <style>
@@ -47,24 +52,8 @@
         .page-body{
             flex: 1 1 auto;
             min-height: 0;
-            display: grid;
-            grid-template-columns: repeat(auto-fill, minmax(var(--card-width), 1fr));
-            gap: 1.5em;
             padding: 2em;
-            justify-items: center;
             align-content: start;
-            overflow-y: scroll;
-            scrollbar-width: none;
-        }
-        .page-body.empty{
-            display: flex;
-            justify-content: center;
-            align-items: center;
-        }
-        .page-body.empty::after{
-            content: attr(data-empty-text);
-            color: #aaa;
-            font-size: 1.2em;
         }
     </style>
 </body>

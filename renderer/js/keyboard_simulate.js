@@ -1,8 +1,7 @@
 /*!
- * 键盘模拟手柄库 (keyboard_simulate.js) —— 仅用于开发时期
+ * 键盘控制库 (keyboard_simulate.js) —— 开发环境与打包后均启用
  * ------------------------------------------------------------------
- * 在没有真实手柄时，用键盘模拟 gamepad.js 广播的自定义事件，
- * 方便在开发/调试阶段继续工作。生产环境请移除引用。
+ * 用键盘模拟 gamepad.js 广播的自定义事件，使键盘与手柄都能控制焦点。
  *
  * 键位映射：
  *   W / A / S / D  -> 方向 上 / 左 / 下 / 右
@@ -222,7 +221,6 @@
   function start() {
     if (started || !isSupported()) return;
     started = true;
-    console.log("[键盘模拟] 绑定键盘按键事件")
     global.document.addEventListener('keydown', onKeyDown);
     global.document.addEventListener('keyup', onKeyUp);
   }
@@ -258,22 +256,15 @@
   /* --------------------------- 自动启动（window.onload） --------------------------- */
 
   function onWindowLoad() {
-    if (!moebox) return;
-    moebox.appIsPackaged().then((isPakcaged) => {
-      if (isPakcaged == false) {
-        console.log('[键盘模拟] 此应用尚未打包，执行初始化'); 
-        global.KeyboardSimulate.start();
-        return;
-      }
-      console.log('[键盘模拟] 此应用已打包，无需键盘模拟，取消执行初始化'); 
-    }); 
+    global.KeyboardSimulate.start();
   }
 
   function autoload() {
     if (!isSupported()) {
       return;
     }
-    window.addEventListener('load', onWindowLoad)
+    // 开发环境与打包后均启用键盘控制，与手柄事件并行
+    window.addEventListener('load', onWindowLoad, { once: true });
   }
 
   // 引入本脚本即自动注册，无需手动调用

@@ -8,7 +8,7 @@ const path = require('node:path');
 const APP_NAME = 'MoeMediaRepository';
 
 const DB_FILE_NAME = 'media.db';
-const DB_GZ_FILE_NAME = 'media.db.gz';
+const DB_XZ_FILE_NAME = 'media.db.xz';
 const UPDATE_PREFIX_FILE = 'update_url_prefix';
 
 /** 更新线程内的检测/重试间隔（毫秒） */
@@ -70,7 +70,7 @@ function buildWorkerData({ dbFilePath: workerDbFilePath, logsDir: workerLogsDir,
 module.exports = {
     APP_NAME,
     DB_FILE_NAME,
-    DB_GZ_FILE_NAME,
+    DB_XZ_FILE_NAME,
     UPDATE_PREFIX_FILE,
     UPDATE_INTERVAL_MS,
     UPDATE_HOURS,

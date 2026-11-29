@@ -1,80 +1,86 @@
+/**
+ * poster_card.js - 海报卡片组件（<poster-card>）
+ *
+ * 属性：
+ *   - img-url：海报图片地址，缺省为 ../img/default.png
+ *   - title：标题；超长时自动切换为跑马灯
+ */
+class PosterCard extends HTMLElement {
 
-class PosterCard extends HTMLElement{
     static observedAttributes = ['img-url', 'title'];
-    #titleResizeObserver;
 
-    constructor(){
+    #titleResizeObserver = null;
+
+    constructor() {
         super();
-        const shadow = this.attachShadow({mode:"open"});
+        const shadow = this.attachShadow({ mode: 'open' });
         shadow.appendChild(this.#generateShadowDom());
-        this.#titleResizeObserver = null;
         this.#setStyle();
     }
 
-    attributeChangedCallback(name, oldValue,newValue){
-        // console.log(`海报卡片，属性 ${name} 已由 ${oldValue} 变更为 ${newValue}。`);
-        if(name === 'img-url'){
+    attributeChangedCallback(name) {
+        if (name === 'img-url') {
             this.#setStyle();
-        } else if(name === 'title'){
+        } else if (name === 'title') {
             this.#syncTitleText();
         }
     }
 
-    connectedCallback(){
+    connectedCallback() {
         this.#updateTitleOverflow();
         this.#startTitleObserver();
     }
 
-    disconnectedCallback(){
+    disconnectedCallback() {
         this.#stopTitleObserver();
     }
 
-    /**
-     * 创建shadow内容
-     */
-    #generateShadowDom(){
-        // console.log("创建 PosterCard 内部组件");
-        const _root = document.createElement('div');
-        _root.classList.add('card');
+    #generateShadowDom() {
+        const root = document.createElement('div');
+        root.classList.add('card');
+
         const poster = document.createElement('div');
         poster.classList.add('poster');
+
         const titleArea = document.createElement('div');
         titleArea.classList.add('title');
+
         const titleTrack = document.createElement('div');
         titleTrack.classList.add('title-track');
+
         const titleText = document.createElement('span');
         titleText.classList.add('title-text');
-        titleText.textContent = this.getAttribute('title') || "测试文本";
+        titleText.textContent = this.#getTitleText();
+
         titleTrack.appendChild(titleText);
         titleArea.appendChild(titleTrack);
-        _root.append(poster, titleArea);
-        return _root;
+        root.append(poster, titleArea);
+        return root;
     }
 
-    #titleEl(){
+    #titleEl() {
         return this.shadowRoot && this.shadowRoot.querySelector('.title');
     }
 
-    #titleTrack(){
+    #titleTrack() {
         return this.shadowRoot && this.shadowRoot.querySelector('.title-track');
     }
 
-    #getTitleText(){
-        return this.getAttribute('title') || "测试文本";
+    #getTitleText() {
+        return this.getAttribute('title') || '未知标题';
     }
 
-    /**
-     * 把 title 属性同步到标题轨道中（只保留一份文本，多余的副本删除）
-     */
-    #syncTitleText(){
+    /** 把 title 属性同步到标题轨道中（只保留一份文本，多余的副本删除） */
+    #syncTitleText() {
         const track = this.#titleTrack();
-        if(!track) return;
+        if (!track) return;
 
         const texts = Array.from(track.querySelectorAll('.title-text'));
-        for(let i = texts.length - 1; i >= 1; i--){
+        for (let i = texts.length - 1; i >= 1; i--) {
             texts[i].remove();
         }
-        if(texts.length > 0){
+
+        if (texts.length > 0) {
             texts[0].textContent = this.#getTitleText();
         } else {
             const span = document.createElement('span');
@@ -91,37 +97,31 @@ class PosterCard extends HTMLElement{
      *  - 溢出：复制一份相同文本（两份并排），通过 -50% 位移实现无缝跑马灯
      *  - 未溢出：只保留一份文本，恢复居中显示
      */
-    #updateTitleOverflow(){
+    #updateTitleOverflow() {
         const title = this.#titleEl();
         const track = this.#titleTrack();
-        if(!title || !track) return;
+        if (!title || !track) return;
 
         const overflow = track.scrollWidth > title.clientWidth;
         const texts = track.querySelectorAll('.title-text');
-        const copies = texts.length;
 
-        if(overflow && copies < 2){
+        if (overflow && texts.length < 2) {
             const first = texts[0];
-            if(first){
+            if (first) {
                 track.appendChild(first.cloneNode(true));
             }
-            title.classList.add('marquee');
-        } else if(!overflow && copies > 1){
-            for(let i = copies - 1; i >= 1; i--){
+        } else if (!overflow && texts.length > 1) {
+            for (let i = texts.length - 1; i >= 1; i--) {
                 texts[i].remove();
             }
-            title.classList.remove('marquee');
-        } else if(overflow){
-            title.classList.add('marquee');
-        } else {
-            title.classList.remove('marquee');
         }
+        title.classList.toggle('marquee', overflow);
     }
 
-    #startTitleObserver(){
+    #startTitleObserver() {
         const title = this.#titleEl();
         const track = this.#titleTrack();
-        if(!title || !track || this.#titleResizeObserver) return;
+        if (!title || !track || this.#titleResizeObserver) return;
 
         this.#titleResizeObserver = new ResizeObserver(() => {
             this.#updateTitleOverflow();
@@ -130,20 +130,20 @@ class PosterCard extends HTMLElement{
         this.#titleResizeObserver.observe(track);
     }
 
-    #stopTitleObserver(){
-        if(this.#titleResizeObserver){
+    #stopTitleObserver() {
+        if (this.#titleResizeObserver) {
             this.#titleResizeObserver.disconnect();
             this.#titleResizeObserver = null;
         }
     }
 
-    #setStyle(){
+    #setStyle() {
         const imgUrl = this.getAttribute('img-url') || '../img/default.png';
         const baseStyle = `
             :host{
                 display: flex;
                 width: var(--card-width);
-                box-sizing:border-box;
+                box-sizing: border-box;
             }
             .card{
                 flex: 1 0 auto;
@@ -195,19 +195,14 @@ class PosterCard extends HTMLElement{
                 animation: title-marquee 8s linear infinite;
             }
             @keyframes title-marquee{
-                0%{
-                    transform: translateX(0);
-                }
-                100%{
-                    transform: translateX(-50%);
-                }
+                0%{ transform: translateX(0); }
+                100%{ transform: translateX(-50%); }
             }
         `;
         const sheet = new CSSStyleSheet();
         sheet.replaceSync(baseStyle);
         this.shadowRoot.adoptedStyleSheets = [sheet];
     }
-
 }
 
-customElements.define("poster-card", PosterCard);
+customElements.define('poster-card', PosterCard);

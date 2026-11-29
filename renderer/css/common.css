@@ -1,0 +1,28 @@
+/**
+ * common.css - 页面共享布局
+ * 海报网格、纵向滚动与空状态，供各页面复用，避免重复定义。
+ */
+
+.card-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(var(--card-width), 1fr));
+    gap: 1.5em;
+    justify-items: center;
+}
+
+.scroll-y {
+    overflow-y: scroll;
+    scrollbar-width: none;
+}
+
+.empty.empty-center {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+}
+
+.empty::after {
+    content: attr(data-empty-text);
+    color: #aaa;
+    font-size: 1.2em;
+}

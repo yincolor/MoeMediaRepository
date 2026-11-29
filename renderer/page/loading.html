@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>正在启动</title>
+    <link rel="stylesheet" href="../css/Theme.css">
+</head>
+
+<body>
+    <div class="loading-page">
+        <img class="loading-icon" src="../img/icon/loading.svg" alt="缓冲中">
+        <div class="loading-text">正在准备数据库，请稍候…</div>
+        <div class="loading-error"></div>
+    </div>
+
+    <style>
+        .loading-page {
+            width: 100dvw;
+            height: 100dvh;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            gap: 1.5em;
+        }
+        .loading-icon {
+            width: 8em;
+            height: auto;
+        }
+        .loading-text {
+            color: #aaa;
+            font-size: 1.2em;
+        }
+        .loading-error {
+            display: none;
+            max-width: 60em;
+            padding: 0 2em;
+            color: #ff6b6b;
+            font-size: 1em;
+            text-align: center;
+            word-break: break-all;
+        }
+        .loading-page.failed .loading-text {
+            display: none;
+        }
+        .loading-page.failed .loading-error {
+            display: block;
+        }
+    </style>
+
+    <script>
+        window.moebox.onDbInitFailed(function (message) {
+            var page = document.querySelector('.loading-page');
+            var errorEl = document.querySelector('.loading-error');
+            page.classList.add('failed');
+            errorEl.textContent = '数据库初始化失败：' + message;
+        });
+    </script>
+</body>
+
+</html>

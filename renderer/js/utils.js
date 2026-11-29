@@ -1,6 +1,7 @@
 /**
- * utils.js - 页面共享工具
- * 提供：网格列数计算、收藏管理、观看历史管理、海报文件路径获取、页面导航等工具函数。
+ * utils.js - 页面共享纯工具
+ * 提供：网格列数计算、海报路径转换、页面导航、DOM 就绪回调。
+ * 本地状态（收藏 / 历史 / 播放上下文）见 core/store.js。
  */
 window.utils = window.utils || {};
 
@@ -15,55 +16,7 @@ window.utils.getCardContainerChildNumInRow = function (cardsParentElement) {
     return columns;
 };
 
-/**
- * 检查这个子元素，是父元素的第几个子元素（可传入筛选函数跳过部分元素）
- * @param {HTMLDivElement} checkChildElement - 需要检查序号的子元素
- * @param {(childElement:Element)=>boolean} filterElementCall - 筛选子元素的函数
- * @returns {number} 序号；未找到返回 -1
- */
-window.utils.getIndexFromParent = function (checkChildElement, filterElementCall = null) {
-    if (!checkChildElement || !checkChildElement.parentElement) {
-        return -1;
-    }
-    const parentElement = checkChildElement.parentElement;
-    const children = Array.from(parentElement.children);
-    let index = -1;
-    for (let i = 0; i < children.length; i++) {
-        const child = children[i];
-        if (filterElementCall && !filterElementCall(child)) {
-            continue;
-        }
-        index++;
-        if (child === checkChildElement) {
-            return index;
-        }
-    }
-    return -1;
-};
-
 /* ======================== 收藏管理（localStorage） ======================== */
-
-window.utils.favoriteVidsKey = 'favoriteVids';
-window.utils.getFavoriteVids = function () {
-    return JSON.parse(localStorage.getItem(window.utils.favoriteVidsKey)) || [];
-};
-window.utils.setFavoriteVids = function (vids) {
-    vids = [...new Set(vids)];
-    localStorage.setItem(window.utils.favoriteVidsKey, JSON.stringify(vids));
-};
-window.utils.addFavoriteVid = function (vid) {
-    const favoriteVids = window.utils.getFavoriteVids();
-    favoriteVids.push(vid);
-    window.utils.setFavoriteVids(favoriteVids);
-};
-window.utils.delFavoriteVid = function (vid) {
-    const favoriteVids = window.utils.getFavoriteVids();
-    const filtered = favoriteVids.filter(id => String(id) !== String(vid));
-    window.utils.setFavoriteVids(filtered);
-};
-window.utils.isFavoriteVid = function (vid) {
-    return window.utils.getFavoriteVids().some(id => String(id) === String(vid));
-};
 
 /* ======================== 海报本地文件路径 ======================== */
 
@@ -100,10 +53,11 @@ window.utils.getPosterObjectUrl = async function (vids, callback) {
     if (!vids || vids.length === 0) {
         return null;
     }
-    console.log('[getPosterObjectUrl] vids:', vids);
 
     const filePathMap = await window.moebox.getPosterFilePathListByVids(vids);
-    console.log('[getPosterObjectUrl] filePathMap:', filePathMap);
+    if (!filePathMap) {
+        return null;
+    }
 
     vids.forEach(function (vid) {
         const filePath = filePathMap[vid];
@@ -131,55 +85,13 @@ window.utils.exitApp = function () {
 /* ======================== 观看历史管理（localStorage） ======================== */
 
 /**
- * 观看历史对象：{ maxIndex, vids: { [vid]: { index, site, playIndex } } }
+ * 页面脚本统一入口：DOM 就绪后执行（每个页面调用一次）
+ * @param {() => void} callback
  */
-window.utils.historyObjectsKey = 'historyObjects';
-window.utils.getHistoryObjects = function () {
-    return JSON.parse(localStorage.getItem(window.utils.historyObjectsKey)) || { maxIndex: 0, vids: {} };
-};
-window.utils.setHistoryObjects = function (historyObjects) {
-    localStorage.setItem(window.utils.historyObjectsKey, JSON.stringify(historyObjects));
-};
-window.utils.addHistoryObject = function (vid, site, playIndex) {
-    const historyObjects = window.utils.getHistoryObjects();
-    historyObjects.vids[vid] = { index: historyObjects.maxIndex, site, playIndex };
-    historyObjects.maxIndex++;
-    window.utils.setHistoryObjects(historyObjects);
-};
-window.utils.getHistoryObjectsList = function () {
-    const historyObjects = window.utils.getHistoryObjects();
-    const list = [];
-    for (const vid of Object.keys(historyObjects.vids)) {
-        const item = historyObjects.vids[vid];
-        list.push({ vid, site: item.site, playIndex: item.playIndex, index: item.index });
+window.utils.onReady = function (callback) {
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', callback, { once: true });
+    } else {
+        callback();
     }
-    // 最近观看的排在最前面
-    list.sort((a, b) => b.index - a.index);
-    return list;
-};
-
-/* ======================== 当前播放上下文 ======================== */
-
-window.utils.currentVidKey = 'currentVid';
-window.utils.getCurrentVid = function () {
-    return localStorage.getItem(window.utils.currentVidKey);
-};
-window.utils.setCurrentVid = function (vid) {
-    localStorage.setItem(window.utils.currentVidKey, vid);
-};
-
-window.utils.currentSiteKey = 'currentSite';
-window.utils.getCurrentSite = function () {
-    return localStorage.getItem(window.utils.currentSiteKey);
-};
-window.utils.setCurrentSite = function (site) {
-    localStorage.setItem(window.utils.currentSiteKey, site);
-};
-
-window.utils.currentPlayIndexKey = 'currentPlayIndex';
-window.utils.getCurrentPlayIndex = function () {
-    return localStorage.getItem(window.utils.currentPlayIndexKey);
-};
-window.utils.setCurrentPlayIndex = function (index) {
-    localStorage.setItem(window.utils.currentPlayIndexKey, index);
 };

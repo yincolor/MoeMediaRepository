@@ -6,8 +6,13 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>一周更新</title>
     <link rel="stylesheet" href="../css/Theme.css">
+    <link rel="stylesheet" href="../css/common.css">
     <script src="../js/components/poster_card.js"></script>
     <script src="../js/utils.js"></script>
+    <script src="../js/core/store.js"></script>
+    <script src="../js/core/focus.js"></script>
+    <script src="../js/core/page.js"></script>
+    <script src="../js/core/posters.js"></script>
     <script src="../js/gamepad.js"></script>
     <script src="../js/keyboard_simulate.js"></script>
     <script src="../js/page/update.js"></script>
@@ -48,11 +53,7 @@
             border-top: 1px solid #555;
         }
         .card-container{
-            display: grid;
-            grid-template-columns: repeat(auto-fill, minmax(var(--card-width), 1fr));
-            gap: 1.5em;
             padding: 1em;
-            justify-items: center;
         }
         .page-body.empty::after{
             content: attr(data-empty-text);

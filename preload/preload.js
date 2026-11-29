@@ -104,10 +104,13 @@ contextBridge.exposeInMainWorld('moebox', {
     },
 
     /**
-     * 获取当前是否为已打包发布的状态
-     * @returns {Promise<boolean>} - 是否已打包
+     * 监听数据库初始化失败事件
+     * payload：错误信息字符串 — 启动页据此显示错误
+     * @param {(message: string) => void} callback - 回调函数
      */
-    appIsPackaged: async () => {
-        return await ipcRenderer.invoke('app-is-packaged');
+    onDbInitFailed: (callback) => {
+        ipcRenderer.on('db-init-failed', (ev, message) => {
+            callback(message);
+        });
     }
 });
