@@ -50,6 +50,7 @@
     LEFT_LONG: 'gp:left-long',
     RIGHT_LONG: 'gp:right-long',
     CONFIRM: 'gp:confirm',
+    CONFIRM_LONG: 'gp:confirm-long',
     BACK: 'gp:back',
     CONNECT: 'gp:connected',
     DISCONNECT: 'gp:disconnected'
@@ -59,6 +60,9 @@
 
   // 按钮当前是否处于按下状态（按 "gamepadIndex:buttonIndex" 记录，支持多手柄）
   var pressedMap = {};
+
+  // 是否允许 A 键长按事件（仅播放页等需要长按菜单的页面开启）
+  var confirmLongEnabled = false;
 
   // 长按阶段定时器句柄（按 "gamepadIndex:buttonIndex" 记录）
   //   delayTimer: 进入长按状态前的延时句柄（setTimeout，266ms）
@@ -204,18 +208,38 @@
   // 仅在"按下后抬起"的完整动作结束时广播事件。
   // 按下沿只标记状态，不广播。
   //
-  function handleActionButton(gamepad, buttonIndex, event) {
+  function handleActionButton(gamepad, buttonIndex, event, longEvent) {
     var k = key(gamepad.index, buttonIndex);
     var nowPressed = isButtonPressed(gamepad, buttonIndex);
     var wasPressed = !!pressedMap[k];
 
     if (nowPressed && !wasPressed) {
-      // 按下沿：仅记录
+      // 按下沿：记录，并为支持长按的动作键启动计时器
       pressedMap[k] = true;
+      var t = { delayTimer: null, intervalTimer: null, longFired: false };
+      if (longEvent) {
+        t.delayTimer = global.setTimeout(function () {
+          if (!pressedMap[k]) return;
+          var pad = getFirstGamepad();
+          if (pad && isButtonPressed(pad, buttonIndex)) {
+            t.longFired = true;
+            emit(longEvent, pad, buttonIndex);
+          }
+        }, LONG_PRESS_DELAY);
+      }
+      longPressTimers[k] = t;
     } else if (!nowPressed && wasPressed) {
-      // 抬起沿：广播
+      // 抬起沿：已触发长按则不再补发普通确认
       pressedMap[k] = false;
-      emit(event, gamepad, buttonIndex);
+      var timer = longPressTimers[k];
+      if (timer) {
+        if (timer.delayTimer) global.clearTimeout(timer.delayTimer);
+        if (timer.intervalTimer) global.clearInterval(timer.intervalTimer);
+        delete longPressTimers[k];
+      }
+      if (!timer || !timer.longFired) {
+        emit(event, gamepad, buttonIndex);
+      }
     }
   }
 
@@ -228,7 +252,7 @@
       handleDirectionButton(pad, BTN.DPAD_DOWN, EVENTS.DOWN, EVENTS.DOWN_LONG);
       handleDirectionButton(pad, BTN.DPAD_LEFT, EVENTS.LEFT, EVENTS.LEFT_LONG);
       handleDirectionButton(pad, BTN.DPAD_RIGHT, EVENTS.RIGHT, EVENTS.RIGHT_LONG);
-      handleActionButton(pad, BTN.A, EVENTS.CONFIRM);
+      handleActionButton(pad, BTN.A, EVENTS.CONFIRM, confirmLongEnabled ? EVENTS.CONFIRM_LONG : null);
       handleActionButton(pad, BTN.B, EVENTS.BACK);
     }
     rafId = global.requestAnimationFrame(tick);
@@ -277,6 +301,9 @@
     BUTTONS: BTN,
     LONG_PRESS_INTERVAL: LONG_PRESS_INTERVAL,
     DEBOUNCE_DELAY: DEBOUNCE_DELAY, // 方便外部调节
+    setConfirmLongEnabled: function (enabled) {
+      confirmLongEnabled = !!enabled;
+    },
     start: start,
     destroy: destroy,
     isSupported: hasGamepadApi

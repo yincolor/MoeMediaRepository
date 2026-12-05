@@ -16,6 +16,67 @@ window.utils.getCardContainerChildNumInRow = function (cardsParentElement) {
     return columns;
 };
 
+/**
+ * 解析播放链接文本：
+ * 格式：`集名$m3u8URL#集名$m3u8URL`，多个分组用 `$$$` 分隔。
+ * @param {string} urlListStr
+ * @returns {Array<{name: string, url: string}>}
+ */
+window.utils.parsePlayList = function (urlListStr) {
+    if (!urlListStr) return [];
+
+    return String(urlListStr).split('$$$')
+        .flatMap((group) => group.split('#'))
+        .map((episode) => episode.trim().split('$'))
+        .filter((parts) => parts.length >= 2)
+        .map(([name, url]) => ({
+            name: (name || '').trim(),
+            url: (url || '').trim()
+        }))
+        .filter((item) => item.url && item.url.toLowerCase().endsWith('.m3u8'));
+};
+
+/**
+ * 把秒数格式化为播放时长（默认不足 1 小时不显示小时位）。
+ * @param {number} seconds
+ * @param {{ alwaysHours?: boolean }} [options]
+ * @returns {string}
+ */
+window.utils.formatDuration = function (seconds, options = {}) {
+    const total = Math.max(0, Math.floor(Number(seconds) || 0));
+    const hours = Math.floor(total / 3600);
+    const minutes = Math.floor((total % 3600) / 60);
+    const secs = total % 60;
+    const pad = (value) => String(value).padStart(2, '0');
+
+    if (hours > 0 || options.alwaysHours) {
+        return `${hours}:${pad(minutes)}:${pad(secs)}`;
+    }
+    return `${pad(minutes)}:${pad(secs)}`;
+};
+
+/**
+ * 首页/历史页使用的相对时间描述。
+ * @param {number} timestamp - 毫秒时间戳
+ * @returns {string} - 今天 / 昨天 / N天前 / YYYY-MM-DD
+ */
+window.utils.formatRelativeTime = function (timestamp) {
+    const time = Number(timestamp);
+    if (!Number.isFinite(time) || time <= 0) return '';
+
+    const date = new Date(time);
+    const now = new Date();
+    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const startOfDate = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+    const days = Math.round((startOfToday - startOfDate) / 86400000);
+
+    if (days <= 0) return '今天';
+    if (days === 1) return '昨天';
+    if (days < 7) return `${days}天前`;
+    const pad = (value) => String(value).padStart(2, '0');
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+};
+
 /* ======================== 收藏管理（localStorage） ======================== */
 
 /* ======================== 海报本地文件路径 ======================== */

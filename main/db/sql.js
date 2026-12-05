@@ -29,13 +29,22 @@ const INDEX_DDL = [
         table: 't_poster',
         name: 'ux_poster_vid_url',
         columns: ['vid', 'url'],
+        unique: true,
         sql: 'CREATE UNIQUE INDEX IF NOT EXISTS ux_poster_vid_url ON t_poster(vid, url)'
     },
     {
         table: 't_playlist',
         name: 'ux_playlist_vid_site',
         columns: ['vid', 'site_name'],
+        unique: true,
         sql: 'CREATE UNIQUE INDEX IF NOT EXISTS ux_playlist_vid_site ON t_playlist(vid, site_name)'
+    },
+    {
+        table: 't_info',
+        name: 'idx_t_info_time',
+        columns: ['time'],
+        unique: false,
+        sql: 'CREATE INDEX IF NOT EXISTS idx_t_info_time ON t_info(time)'
     }
 ];
 
@@ -62,6 +71,10 @@ function ensureSchemaIndexes(database) {
         try {
             createIndex();
         } catch (e) {
+            if (!item.unique) {
+                log.error('db', `创建索引 ${item.name} 失败: ${e.message}`);
+                continue;
+            }
             // 历史库可能已存在重复行（旧版本无唯一约束）：保留 id 最大的一条后重建
             log.warn('db', `创建唯一索引 ${item.name} 失败（${e.message}），将清理 ${item.table} 重复行后重建`);
             const groupBy = item.columns.join(', ');
@@ -165,7 +178,7 @@ function getInfosByVidList(vids) {
         subname: row.subname ? row.subname.split(',').map(s => base64Decode(s)).filter(s => s) : [],
         name_en: base64Decode(row.name_en),
         letter: row.letter || '',
-        tags: row.tags ? row.tags.split(',').filter(t => t) : [],
+        tags: row.tags ? row.tags.split(',').map(tag => tag.trim()).filter(Boolean) : [],
         actor: base64Decode(row.actor),
         director: base64Decode(row.director),
         writer: base64Decode(row.writer),
@@ -415,6 +428,30 @@ function getRecentVids() {
 }
 
 /**
+ * 获取最近更新的影视候选列表（按 t_info.time 降序）
+ * 用于随机推荐：返回 vid 与标签，由调用方按标签比例筛选。
+ * @param {number} [limit] - 最多返回条数，默认 500
+ * @returns {Array<{vid: string|number, tags: string[]}>}
+ * @throws {Error} - 数据库连接未初始化时抛出异常
+ */
+function getRecommendCandidates(limit = 500) {
+    if (!db) throw new Error('数据库连接未初始化');
+
+    const safeLimit = Number.isInteger(limit) && limit > 0 ? Math.min(limit, 5000) : 500;
+    const rows = db.prepare(`
+        SELECT vid, tags, media_type FROM t_info
+        ORDER BY time DESC
+        LIMIT ?
+    `).all(safeLimit);
+
+    return rows.map(row => ({
+        vid: row.vid,
+        tags: row.tags ? row.tags.split(',').map(tag => tag.trim()).filter(Boolean) : [],
+        media_type: row.media_type || ''
+    }));
+}
+
+/**
  * 获取数据库中最新的记录更新时间（t_info.time 最大值），并补上当前本地时间。
  * 等价于：MAX(time) || strftime(' %H:%M:%S','now','localtime')
  * 空表（MAX 为 NULL）或 time 全为空串时返回 null，由调用方决定兜底策略。
@@ -449,5 +486,6 @@ module.exports = {
     getVidsByFilter,
     getGroupNames,
     getRecentVids,
+    getRecommendCandidates,
     getLastUpdateTime
 };

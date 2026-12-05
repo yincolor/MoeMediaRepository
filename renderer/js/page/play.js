@@ -3,20 +3,17 @@
  *
  * 播放页结构（play.html）：
  *   - video：通过 hls.js 播放 m3u8 HLS 流媒体（不支持时回退原生 HLS）
- *   - .control-layer
- *       - .process：播放 / 暂停按钮 + 当前时间 + 进度条 + 总时长
- *       - .volume：音量图标 + 音量数值
- *       - .buffering：缓冲中提示
+ *   - .control-layer：进度条、播放按钮、音量提示、缓冲提示
+ *   - .resume-tip：从上次位置继续播放时的提示
+ *   - .play-menu：长按确认键打开的播放设置（倍速 / 连播 / 选集 / 从头播放）
+ *   - .episode-panel：选集面板
  *
  * 手柄映射：
- *   - gp:confirm：播放 / 暂停
+ *   - gp:confirm：播放 / 暂停；长按打开播放设置
  *   - gp:left / gp:right：快退 / 快进 5 秒
- *   - gp:left-long / gp:right-long：连续时移（暂停 → 步进 3 秒 → 1 秒后恢复播放）
- *   - gp:up / gp:down：音量加 / 减 10（仅单击响应）
- *   - gp:back：返回上一页
- *
- * .playstop 位于 .process 内部，所有进度相关操作统一控制 .process 的显隐，
- * 音量组件 .volume 独立显示；无操作后自动隐藏。
+ *   - gp:left-long / gp:right-long：连续时移
+ *   - gp:up / gp:down：音量加 / 减 10
+ *   - gp:back：返回上一页；菜单打开时关闭菜单
  */
 (function () {
     'use strict';
@@ -24,12 +21,16 @@
     const GP = window.GamepadBridge ? window.GamepadBridge.EVENTS : {
         UP: 'gp:up', DOWN: 'gp:down', LEFT: 'gp:left', RIGHT: 'gp:right',
         UP_LONG: 'gp:up-long', DOWN_LONG: 'gp:down-long', LEFT_LONG: 'gp:left-long', RIGHT_LONG: 'gp:right-long',
-        CONFIRM: 'gp:confirm', BACK: 'gp:back'
+        CONFIRM: 'gp:confirm', CONFIRM_LONG: 'gp:confirm-long', BACK: 'gp:back'
     };
 
     const HIDE_DELAY_MS = 4000;
     const SEEK_STEP = 3;
     const SEEK_RESUME_DELAY_MS = 1000;
+    const PROGRESS_SAVE_INTERVAL_MS = 10000;
+    const COMPLETED_RATIOS = [0.9, 0.95, 0.98, 1];
+    const PLAY_RATES = [0.5, 0.75, 1, 1.25, 1.5, 2];
+    const AUTO_NEXT_DELAY_MS = 1200;
 
     /* ======================== 控制层组件访问 ======================== */
 
@@ -68,6 +69,26 @@
         video() {
             return qs('video');
         },
+        resumeTip() {
+            return qs('.resume-tip');
+        },
+        playMenu() {
+            return qs('.play-menu');
+        },
+        menuItems() {
+            const menu = ui.playMenu();
+            return menu ? Array.from(menu.querySelectorAll('.play-menu-list text-btn')) : [];
+        },
+        episodePanel() {
+            return qs('.episode-panel');
+        },
+        episodeList() {
+            return qs('.episode-panel .episode-list');
+        },
+        episodeItems() {
+            const list = ui.episodeList();
+            return list ? Array.from(list.querySelectorAll('text-btn')) : [];
+        },
         toggleVisible(element, visible) {
             if (element) {
                 element.classList.toggle('visibility-hide', !visible);
@@ -79,17 +100,34 @@
 
     let controlBarHideTimerId = null;
     let seekResumeTimerId = null;
+    let autoNextTimerId = null;
+    let resumeTipTimerId = null;
     let isSeeking = false;
     let hls = null;
+    let lastProgressSaveTime = 0;
+    let resumeTime = null;
+    let resumeApplied = false;
+
+    let playbackSettings = window.Store.getPlaybackSettings();
+    let menuOpen = false;
+    let episodePanelOpen = false;
+    let menuFocusIndex = 0;
+    let episodeFocusIndex = 0;
+    let seriesData = [];
+    let seriesLoaded = false;
+    let seriesLoadingPromise = null;
+    let isSwitchingEpisode = false;
 
     /* ======================== 控制条显隐 ======================== */
 
     function showProcessBar() {
+        if (menuOpen || episodePanelOpen) return;
         ui.toggleVisible(ui.processBar(), true);
         resetControlBarHideTimer();
     }
 
     function showVolume() {
+        if (menuOpen || episodePanelOpen) return;
         ui.toggleVisible(ui.volume(), true);
         resetControlBarHideTimer();
     }
@@ -162,6 +200,124 @@
         }
     }
 
+    /* ======================== 播放进度持久化 ======================== */
+
+    /** 当前播放上下文（vid + 站点 + 剧集），缺少任一项时不记录进度 */
+    function historyContext() {
+        const vid = window.Store.getCurrentVid();
+        const site = window.Store.getCurrentSite();
+        const playIndex = window.Store.getCurrentPlayIndex();
+        if (!vid || !site || playIndex === null || playIndex === undefined || playIndex === '') {
+            return null;
+        }
+
+        let episodeName = window.Store.getCurrentEpisodeName();
+        let episodeUrl = window.Store.getCurrentEpisodeUrl();
+        if ((!episodeName || !episodeUrl) && seriesData.length > 0) {
+            const item = seriesData[Number(playIndex)];
+            if (item) {
+                episodeName = episodeName || item.name;
+                episodeUrl = episodeUrl || item.url;
+            }
+        }
+
+        return { vid, site, playIndex, episodeName, episodeUrl };
+    }
+
+    /** 根据当前上下文读取进度；不消耗「从头播放」标记 */
+    function setResumeFromProgress() {
+        resumeTime = null;
+        resumeApplied = false;
+
+        const context = historyContext();
+        if (!context) return;
+
+        const progress = window.Store.getHistoryProgress(context);
+        if (!progress || progress.completed) return;
+        if (progress.time < 1 || progress.time >= progress.duration - 1) return;
+        resumeTime = progress.time;
+    }
+
+    /** 首次进入播放页：处理「从头播放」一次性标记，否则读取续播位置 */
+    function loadResumeTime() {
+        const forceStart = window.Store.consumePlayFromStart();
+        if (forceStart) {
+            const context = historyContext();
+            if (context) window.Store.clearHistoryProgress(context);
+            resumeTime = null;
+            resumeApplied = false;
+            return;
+        }
+        setResumeFromProgress();
+    }
+
+    function showResumeTip(text) {
+        const tip = ui.resumeTip();
+        if (!tip) return;
+        tip.textContent = text;
+        ui.toggleVisible(tip, true);
+        if (resumeTipTimerId) clearTimeout(resumeTipTimerId);
+        resumeTipTimerId = setTimeout(() => {
+            ui.toggleVisible(ui.resumeTip(), false);
+        }, HIDE_DELAY_MS);
+    }
+
+    /** 在拿到有效时长后跳到上次位置（只执行一次） */
+    function applyResumeTime(video) {
+        if (resumeApplied || resumeTime === null) return;
+
+        const duration = video.duration;
+        if (!Number.isFinite(duration) || duration <= 0) return;
+
+        const target = Math.min(resumeTime, Math.max(0, duration - 1));
+        resumeApplied = true;
+        if (target > 0) {
+            video.currentTime = target;
+            updateProgressBar();
+            showResumeTip(`已从 ${formatTime(target, '')} 继续播放`);
+        }
+    }
+
+    /**
+     * 保存当前播放进度
+     * @param {boolean} [completed] - 是否已播放到结尾
+     */
+    function saveProgress(completed = false) {
+        if (isSwitchingEpisode) return;
+        const video = ui.video();
+        const context = historyContext();
+        if (!video || !context) return;
+
+        const duration = video.duration;
+        if (!Number.isFinite(duration) || duration <= 0) return;
+
+        const currentTime = Number(video.currentTime);
+        const completedRatio = Number(playbackSettings.completedRatio) || 0.98;
+        const isCompleted = Boolean(
+            completed ||
+            video.ended ||
+            (Number.isFinite(currentTime) && currentTime >= duration * completedRatio)
+        );
+        const saveTime = isCompleted ? duration : currentTime;
+        if (!isCompleted && (!Number.isFinite(saveTime) || saveTime < 1)) return;
+
+        window.Store.updateHistoryProgress({
+            ...context,
+            time: saveTime,
+            duration,
+            completed: isCompleted
+        });
+        lastProgressSaveTime = saveTime;
+    }
+
+    /** timeupdate 中按固定间隔节流保存，避免频繁写 localStorage */
+    function maybeSaveProgress() {
+        const video = ui.video();
+        if (!video || !Number.isFinite(video.currentTime)) return;
+        if (Math.abs(video.currentTime - lastProgressSaveTime) < PROGRESS_SAVE_INTERVAL_MS) return;
+        saveProgress(false);
+    }
+
     function updateVolumeDisplay() {
         const video = ui.video();
         const value = ui.volumeValue();
@@ -186,6 +342,8 @@
             video.muted = false;
         }
         video.volume = validVolume / 100;
+        playbackSettings = { ...playbackSettings, volume: video.volume };
+        window.Store.setPlaybackSettings({ volume: video.volume });
         updateVolumeDisplay();
         showVolume();
     }
@@ -269,26 +427,448 @@
         }, SEEK_RESUME_DELAY_MS);
     }
 
+    /* ======================== 播放设置菜单 ======================== */
+
+    function formatRate(rate) {
+        return `${Number(Number(rate).toFixed(2))}x`;
+    }
+
+    function updateMenuLabels() {
+        const items = ui.menuItems();
+        items.forEach((item) => {
+            switch (item.dataset.action) {
+                case 'speed':
+                    item.textContent = `倍速 ${formatRate(playbackSettings.playbackRate)}`;
+                    break;
+                case 'auto-next':
+                    item.textContent = `自动连播 ${playbackSettings.autoNext ? '开' : '关'}`;
+                    break;
+                case 'completed-ratio':
+                    item.textContent = `完成判定 ${Math.round(playbackSettings.completedRatio * 100)}%`;
+                    break;
+                default:
+                    break;
+            }
+        });
+    }
+
+    function setMenuFocus(index) {
+        const items = ui.menuItems();
+        if (items.length === 0) return;
+        menuFocusIndex = Math.min(Math.max(index, 0), items.length - 1);
+        items.forEach((item, itemIndex) => {
+            item.classList.toggle('focus', itemIndex === menuFocusIndex);
+        });
+        items[menuFocusIndex].scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+
+    function openPlayMenu() {
+        updateMenuLabels();
+        menuFocusIndex = 0;
+        menuOpen = true;
+        episodePanelOpen = false;
+        ui.toggleVisible(ui.episodePanel(), false);
+        ui.toggleVisible(ui.playMenu(), true);
+        hideControlComponents();
+        setMenuFocus(menuFocusIndex);
+    }
+
+    function closePlayMenu() {
+        menuOpen = false;
+        ui.toggleVisible(ui.playMenu(), false);
+        ui.menuItems().forEach((item) => item.classList.remove('focus'));
+        showProcessBar();
+    }
+
+    function closeAllOverlays() {
+        menuOpen = false;
+        episodePanelOpen = false;
+        ui.toggleVisible(ui.playMenu(), false);
+        ui.toggleVisible(ui.episodePanel(), false);
+        ui.menuItems().forEach((item) => item.classList.remove('focus'));
+        ui.episodeItems().forEach((item) => item.classList.remove('focus'));
+        showProcessBar();
+    }
+
+    function applyPlaybackRate(rate) {
+        const video = ui.video();
+        if (video) video.playbackRate = rate;
+        playbackSettings = { ...playbackSettings, playbackRate: rate };
+        window.Store.setPlaybackSettings({ playbackRate: rate });
+        updateMenuLabels();
+    }
+
+    function cyclePlaybackRate() {
+        const current = Number(playbackSettings.playbackRate) || 1;
+        const index = PLAY_RATES.findIndex((rate) => Math.abs(rate - current) < 0.001);
+        const nextRate = PLAY_RATES[(index + 1) % PLAY_RATES.length];
+        applyPlaybackRate(nextRate);
+    }
+
+    function toggleAutoNext() {
+        playbackSettings = {
+            ...playbackSettings,
+            autoNext: !playbackSettings.autoNext
+        };
+        window.Store.setPlaybackSettings({ autoNext: playbackSettings.autoNext });
+        updateMenuLabels();
+    }
+
+    function cycleCompletedRatio() {
+        const current = Number(playbackSettings.completedRatio) || 0.98;
+        const index = COMPLETED_RATIOS.findIndex((ratio) => Math.abs(ratio - current) < 0.001);
+        const nextRatio = COMPLETED_RATIOS[(index + 1) % COMPLETED_RATIOS.length];
+        playbackSettings = { ...playbackSettings, completedRatio: nextRatio };
+        window.Store.setPlaybackSettings({ completedRatio: nextRatio });
+        updateMenuLabels();
+    }
+
+    /* ======================== 选集 ======================== */
+
+    async function ensureSeriesData() {
+        if (seriesLoaded) return seriesData;
+        if (seriesLoadingPromise) return seriesLoadingPromise;
+
+        seriesLoadingPromise = (async () => {
+            const context = historyContext();
+            if (!context) return [];
+
+            const playlists = await window.moebox.getPlaylistsListByVidList([context.vid]);
+            const bySite = playlists && playlists[context.vid];
+            const urlList = bySite && bySite[context.site];
+            seriesData = window.utils.parsePlayList(urlList);
+            seriesLoaded = true;
+            return seriesData;
+        })()
+            .catch((error) => {
+                console.error('[play.js] 加载剧集列表失败:', error);
+                seriesData = [];
+                seriesLoaded = true;
+                return seriesData;
+            })
+            .finally(() => {
+                seriesLoadingPromise = null;
+            });
+
+        return seriesLoadingPromise;
+    }
+
+    function currentEpisodeIndex() {
+        const index = Number(window.Store.getCurrentPlayIndex());
+        return Number.isInteger(index) && index >= 0 ? index : 0;
+    }
+
+    function renderEpisodeList() {
+        const list = ui.episodeList();
+        if (!list) return;
+
+        const currentIndex = currentEpisodeIndex();
+        const vid = window.Store.getCurrentVid();
+        const site = window.Store.getCurrentSite();
+        const resolveProgress = window.Store.createHistoryProgressResolver(vid, site);
+        list.innerHTML = '';
+
+        seriesData.forEach((item, index) => {
+            const button = document.createElement('text-btn');
+            button.dataset.index = String(index);
+            button.textContent = item.name || `第${index + 1}集`;
+
+            const progress = resolveProgress(index, item.name, item.url);
+            if (progress) {
+                const badge = document.createElement('span');
+                badge.className = 'episode-badge';
+                badge.textContent = progress.completed
+                    ? '已看完'
+                    : `${Math.round((progress.time / progress.duration) * 100)}%`;
+                button.appendChild(badge);
+            }
+            if (index === currentIndex) button.setAttribute('selected', '');
+            list.appendChild(button);
+        });
+
+        episodeFocusIndex = Math.min(Math.max(currentIndex, 0), Math.max(0, seriesData.length - 1));
+        setEpisodeFocus(episodeFocusIndex);
+    }
+
+    function setEpisodeFocus(index) {
+        const items = ui.episodeItems();
+        if (items.length === 0) return;
+        episodeFocusIndex = Math.min(Math.max(index, 0), items.length - 1);
+        items.forEach((item, itemIndex) => {
+            item.classList.toggle('focus', itemIndex === episodeFocusIndex);
+        });
+        items[episodeFocusIndex].scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+
+    function moveEpisodeFocus(dx, dy) {
+        const list = ui.episodeList();
+        const items = ui.episodeItems();
+        if (!list || items.length === 0) return false;
+
+        const columns = Math.max(1, window.utils.getCardContainerChildNumInRow(list));
+        const next = episodeFocusIndex + dx + dy * columns;
+        if (next < 0 || next >= items.length) return false;
+        setEpisodeFocus(next);
+        return true;
+    }
+
+    async function openEpisodePanel() {
+        const data = await ensureSeriesData();
+        if (data.length === 0) {
+            showResumeTip('没有可切换的剧集');
+            return;
+        }
+
+        renderEpisodeList();
+        menuOpen = false;
+        episodePanelOpen = true;
+        ui.toggleVisible(ui.playMenu(), false);
+        ui.toggleVisible(ui.episodePanel(), true);
+        ui.menuItems().forEach((item) => item.classList.remove('focus'));
+        hideControlComponents();
+    }
+
+    function closeEpisodePanel() {
+        episodePanelOpen = false;
+        ui.toggleVisible(ui.episodePanel(), false);
+        ui.episodeItems().forEach((item) => item.classList.remove('focus'));
+        openPlayMenu();
+    }
+
+    async function activateMenuItem() {
+        const items = ui.menuItems();
+        const item = items[menuFocusIndex];
+        if (!item) return;
+
+        switch (item.dataset.action) {
+            case 'speed':
+                cyclePlaybackRate();
+                break;
+            case 'auto-next':
+                toggleAutoNext();
+                break;
+            case 'completed-ratio':
+                cycleCompletedRatio();
+                break;
+            case 'episodes':
+                await openEpisodePanel();
+                break;
+            case 'restart':
+                await startEpisode(currentEpisodeIndex(), { fromStart: true });
+                break;
+            case 'close':
+                closePlayMenu();
+                break;
+            default:
+                break;
+        }
+    }
+
+    async function activateEpisode() {
+        const item = ui.episodeItems()[episodeFocusIndex];
+        if (!item) return;
+        const index = Number(item.dataset.index);
+        if (!Number.isInteger(index)) return;
+        await startEpisode(index);
+    }
+
+    /* ======================== 切换剧集 / 连播 ======================== */
+
+    async function startEpisode(index, options = {}) {
+        const data = await ensureSeriesData();
+        const item = data[index];
+        if (!item) return;
+
+        const vid = window.Store.getCurrentVid();
+        const site = window.Store.getCurrentSite();
+        if (!vid || !site) return;
+
+        // 切换前先保存当前剧集进度，然后阻止旧 video 事件写入新剧集
+        saveProgress(false);
+        isSwitchingEpisode = true;
+
+        localStorage.setItem('playingM3U8Url', item.url);
+        window.Store.setCurrentPlayIndex(index);
+        window.Store.setCurrentEpisodeName(item.name);
+        window.Store.setCurrentEpisodeUrl(item.url);
+        window.Store.addHistoryObject(vid, site, index, {
+            name: item.name,
+            url: item.url
+        });
+
+        if (options.fromStart) {
+            window.Store.clearHistoryProgress({
+                vid,
+                site,
+                playIndex: index,
+                episodeName: item.name,
+                episodeUrl: item.url
+            });
+            resumeTime = null;
+            resumeApplied = false;
+        } else {
+            setResumeFromProgress();
+        }
+
+        closeAllOverlays();
+        restartPlayback();
+    }
+
+    function restartPlayback() {
+        if (autoNextTimerId) {
+            clearTimeout(autoNextTimerId);
+            autoNextTimerId = null;
+        }
+        hideResumeTip();
+
+        const video = ui.video();
+        destroyHls();
+        if (video) {
+            try {
+                video.pause();
+            } catch (error) {
+                // 忽略暂停失败
+            }
+            video.removeAttribute('src');
+            video.load();
+        }
+
+        lastProgressSaveTime = 0;
+        updatePlayButton(false);
+        ui.toggleVisible(ui.buffering(), true);
+        startPlay();
+    }
+
+    async function playNextEpisode() {
+        if (isSwitchingEpisode) return;
+        const data = await ensureSeriesData();
+        const nextIndex = currentEpisodeIndex() + 1;
+        if (nextIndex >= data.length) return;
+
+        const nextItem = data[nextIndex];
+        showResumeTip(`即将播放 ${nextItem.name || `第${nextIndex + 1}集`}`);
+        if (autoNextTimerId) clearTimeout(autoNextTimerId);
+        autoNextTimerId = setTimeout(() => {
+            autoNextTimerId = null;
+            startEpisode(nextIndex);
+        }, AUTO_NEXT_DELAY_MS);
+    }
+
+    function hideResumeTip() {
+        if (resumeTipTimerId) {
+            clearTimeout(resumeTipTimerId);
+            resumeTipTimerId = null;
+        }
+        ui.toggleVisible(ui.resumeTip(), false);
+    }
+
+    /* ======================== 覆盖层按键路由 ======================== */
+
+    /**
+     * @param {'up'|'down'|'left'|'right'|'confirm'|'confirm-long'|'back'} action
+     * @returns {boolean} 是否已被覆盖层消费
+     */
+    function handleOverlayKey(action) {
+        if (episodePanelOpen) {
+            switch (action) {
+                case 'up':
+                    moveEpisodeFocus(0, -1);
+                    return true;
+                case 'down':
+                    moveEpisodeFocus(0, 1);
+                    return true;
+                case 'left':
+                    moveEpisodeFocus(-1, 0);
+                    return true;
+                case 'right':
+                    moveEpisodeFocus(1, 0);
+                    return true;
+                case 'confirm':
+                    activateEpisode();
+                    return true;
+                case 'back':
+                    closeEpisodePanel();
+                    return true;
+                case 'confirm-long':
+                    closeAllOverlays();
+                    return true;
+                default:
+                    return true;
+            }
+        }
+
+        if (menuOpen) {
+            switch (action) {
+                case 'up':
+                    setMenuFocus(menuFocusIndex - 1);
+                    return true;
+                case 'down':
+                    setMenuFocus(menuFocusIndex + 1);
+                    return true;
+                case 'left':
+                case 'right':
+                    return true;
+                case 'confirm':
+                    activateMenuItem();
+                    return true;
+                case 'back':
+                    closePlayMenu();
+                    return true;
+                case 'confirm-long':
+                    closePlayMenu();
+                    return true;
+                default:
+                    return true;
+            }
+        }
+
+        if (action === 'confirm-long') {
+            openPlayMenu();
+            return true;
+        }
+        return false;
+    }
+
     /* ======================== 事件绑定 ======================== */
 
     function bindGamepadEvents() {
-        // 上下键：仅单击响应音量，长按不响应
-        window.addEventListener(GP.UP, () => changeVolume(10));
-        window.addEventListener(GP.DOWN, () => changeVolume(-10));
-        // 左右键：单击快进 / 快退
-        window.addEventListener(GP.LEFT, () => seekBy(-5));
-        window.addEventListener(GP.RIGHT, () => seekBy(5));
-        // 左右长按：连续时移；每次长按事件都重置「恢复播放」定时器
+        window.addEventListener(GP.UP, () => {
+            if (handleOverlayKey('up')) return;
+            changeVolume(10);
+        });
+        window.addEventListener(GP.DOWN, () => {
+            if (handleOverlayKey('down')) return;
+            changeVolume(-10);
+        });
+        window.addEventListener(GP.LEFT, () => {
+            if (handleOverlayKey('left')) return;
+            seekBy(-5);
+        });
+        window.addEventListener(GP.RIGHT, () => {
+            if (handleOverlayKey('right')) return;
+            seekBy(5);
+        });
         window.addEventListener(GP.LEFT_LONG, () => {
+            if (handleOverlayKey('left')) return;
             startSeek(-1);
             endSeek();
         });
         window.addEventListener(GP.RIGHT_LONG, () => {
+            if (handleOverlayKey('right')) return;
             startSeek(1);
             endSeek();
         });
-        window.addEventListener(GP.CONFIRM, togglePlayPause);
-        window.addEventListener(GP.BACK, () => window.utils.backPage());
+        window.addEventListener(GP.CONFIRM, () => {
+            if (handleOverlayKey('confirm')) return;
+            togglePlayPause();
+        });
+        window.addEventListener(GP.CONFIRM_LONG, () => {
+            handleOverlayKey('confirm-long');
+        });
+        window.addEventListener(GP.BACK, () => {
+            if (handleOverlayKey('back')) return;
+            window.utils.backPage();
+        });
     }
 
     function bindProgressBarEvents() {
@@ -315,9 +895,19 @@
         const showBuffering = () => ui.toggleVisible(ui.buffering(), true);
         const hideBuffering = () => ui.toggleVisible(ui.buffering(), false);
 
-        video.addEventListener('timeupdate', updateProgressBar);
-        video.addEventListener('durationchange', updateProgressBar);
-        video.addEventListener('loadedmetadata', updateProgressBar);
+        video.addEventListener('timeupdate', () => {
+            updateProgressBar();
+            maybeSaveProgress();
+        });
+        video.addEventListener('durationchange', () => {
+            updateProgressBar();
+            applyResumeTime(video);
+        });
+        video.addEventListener('loadedmetadata', () => {
+            isSwitchingEpisode = false;
+            updateProgressBar();
+            applyResumeTime(video);
+        });
 
         video.addEventListener('play', () => {
             updatePlayButton(true);
@@ -328,6 +918,7 @@
             updatePlayButton(false);
             showProcessBar();
             hideBuffering();
+            saveProgress(false);
         });
         video.addEventListener('ended', () => {
             updatePlayButton(false);
@@ -335,11 +926,18 @@
             if (input) input.value = 0;
             showProcessBar();
             hideBuffering();
+            saveProgress(true);
+            if (playbackSettings.autoNext && !menuOpen && !episodePanelOpen) {
+                playNextEpisode();
+            }
         });
 
         video.addEventListener('waiting', showBuffering);
         video.addEventListener('stalled', showBuffering);
-        video.addEventListener('seeked', hideBuffering);
+        video.addEventListener('seeked', () => {
+            hideBuffering();
+            saveProgress(false);
+        });
         video.addEventListener('error', hideBuffering);
     }
 
@@ -400,6 +998,10 @@
 
         destroyHls();
 
+        // 切换剧集/重新 load 后恢复用户偏好
+        video.volume = playbackSettings.volume;
+        video.playbackRate = playbackSettings.playbackRate;
+
         // 先显示缓冲提示，避免加载期间画面无反馈
         ui.toggleVisible(ui.buffering(), true);
 
@@ -418,20 +1020,44 @@
 
     function init() {
         const video = ui.video();
+        playbackSettings = window.Store.getPlaybackSettings();
         if (video) {
-            video.volume = 1;
+            video.volume = playbackSettings.volume;
+            video.playbackRate = playbackSettings.playbackRate;
         }
         updateVolumeDisplay();
+        updateMenuLabels();
 
+        // 播放页需要长按确认键打开播放设置，其他页面保持普通确认行为
+        if (window.GamepadBridge && window.GamepadBridge.setConfirmLongEnabled) {
+            window.GamepadBridge.setConfirmLongEnabled(true);
+        }
+        if (window.KeyboardSimulate && window.KeyboardSimulate.setConfirmLongEnabled) {
+            window.KeyboardSimulate.setConfirmLongEnabled(true);
+        }
+
+        loadResumeTime();
         bindProgressBarEvents();
         bindVideoEvents();
         bindGamepadEvents();
-        window.addEventListener('beforeunload', destroyHls);
+        window.addEventListener('beforeunload', () => {
+            saveProgress(false);
+            destroyHls();
+            if (window.GamepadBridge && window.GamepadBridge.setConfirmLongEnabled) {
+                window.GamepadBridge.setConfirmLongEnabled(false);
+            }
+            if (window.KeyboardSimulate && window.KeyboardSimulate.setConfirmLongEnabled) {
+                window.KeyboardSimulate.setConfirmLongEnabled(false);
+            }
+        });
 
         updateProgressBar();
         hideControlComponents();
         showProcessBar();
         startPlay();
+
+        // 后台预取剧集列表，供选集/自动连播使用；失败不影响播放
+        ensureSeriesData();
     }
 
     window.utils.onReady(init);

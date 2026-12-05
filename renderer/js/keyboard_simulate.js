@@ -61,12 +61,15 @@
     'KeyS': { type: 'dir', button: BTN.DPAD_DOWN, base: EVENTS.DOWN, long: EVENTS.DOWN_LONG },
     'KeyA': { type: 'dir', button: BTN.DPAD_LEFT, base: EVENTS.LEFT, long: EVENTS.LEFT_LONG },
     'KeyD': { type: 'dir', button: BTN.DPAD_RIGHT, base: EVENTS.RIGHT, long: EVENTS.RIGHT_LONG },
-    'KeyJ': { type: 'action', button: BTN.A, event: EVENTS.CONFIRM },
+    'KeyJ': { type: 'action', button: BTN.A, event: EVENTS.CONFIRM, long: EVENTS.CONFIRM_LONG },
     'KeyK': { type: 'action', button: BTN.B, event: EVENTS.BACK }
   };
 
   // 虚拟手柄索引：-1 表示由键盘模拟产生，与真实手柄区分
   var SIMULATED_INDEX = -1;
+
+  // 是否允许 J 键长按事件（仅播放页等需要长按菜单的页面开启）
+  var confirmLongEnabled = false;
 
   /* ----------------------------- 内部状态 ----------------------------- */
 
@@ -169,15 +172,32 @@
   // 仅在"按下后抬起"的完整动作结束时广播事件。
   // 按下沿只标记状态，不广播。
   //
-  function handleActionDown(buttonIndex) {
+  function handleActionDown(buttonIndex, longEvent) {
     pressedMap[buttonIndex] = true;
+    var t = { delayTimer: null, intervalTimer: null, longFired: false };
+    if (longEvent) {
+      t.delayTimer = global.setTimeout(function () {
+        if (!pressedMap[buttonIndex]) return;
+        t.longFired = true;
+        emit(longEvent, buttonIndex);
+      }, LONG_PRESS_DELAY);
+    }
+    longPressTimers[buttonIndex] = t;
   }
 
   function handleActionUp(buttonIndex, event) {
-    // 仅当确实按下过才触发，避免状态错乱
+    // 仅当确实按下过才触发，避免状态错乱；长按后不再补发普通确认
     if (pressedMap[buttonIndex]) {
       pressedMap[buttonIndex] = false;
-      emit(event, buttonIndex);
+      var t = longPressTimers[buttonIndex];
+      if (t) {
+        if (t.delayTimer) global.clearTimeout(t.delayTimer);
+        if (t.intervalTimer) global.clearInterval(t.intervalTimer);
+        delete longPressTimers[buttonIndex];
+      }
+      if (!t || !t.longFired) {
+        emit(event, buttonIndex);
+      }
     }
   }
 
@@ -199,7 +219,7 @@
     if (mapping.type === 'dir') {
       handleDirectionDown(mapping.button, mapping.base, mapping.long);
     } else {
-      handleActionDown(mapping.button);
+      handleActionDown(mapping.button, confirmLongEnabled ? mapping.long : null);
     }
   }
 
@@ -248,6 +268,9 @@
     KEY_MAP: KEY_MAP,
     LONG_PRESS_INTERVAL: LONG_PRESS_INTERVAL,
     SIMULATED_INDEX: SIMULATED_INDEX,
+    setConfirmLongEnabled(enabled) {
+      confirmLongEnabled = !!enabled;
+    },
     start: start,
     destroy: destroy,
     isSupported: isSupported

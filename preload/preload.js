@@ -93,6 +93,15 @@ contextBridge.exposeInMainWorld('moebox', {
     },
 
     /**
+     * 获取随机推荐候选列表（按 t_info.time 降序）
+     * @param {number} [limit] - 最多返回条数，默认 500
+     * @returns {Promise<Array<{vid: number, tags: string[]}>>} - 候选影视
+     */
+    getRecommendCandidates: async (limit = 500) => {
+        return await ipcRenderer.invoke('get-recommend-candidates', limit);
+    },
+
+    /**
      * 监听主进程推送的海报更新数据
      * payload：{ vid, filePath } — 本地海报文件路径（主进程下载保存成功后推送）
      * @param {(data: {vid: string|number, filePath: string}) => void} callback - 回调函数

@@ -7,6 +7,7 @@
     <title>播放</title>
     <link rel="stylesheet" href="../css/Theme.css">
     <script src="../js/components/icon_btn.js"></script>
+    <script src="../js/components/text_btn.js"></script>
     <script src="../js/utils.js"></script>
     <script src="../js/core/store.js"></script>
     <script src="../js/gamepad.js"></script>
@@ -19,6 +20,8 @@
     <div class="page play-page">
         <!-- 使用 hls.js 播放 m3u8 HLS 流媒体 -->
         <video></video>
+
+        <div class="resume-tip visibility-hide"></div>
 
         <div class="control-layer">
             <div class="buffering visibility-hide">
@@ -36,6 +39,26 @@
                 <icon-btn icon-name="音量" layout-type="IconOnly" icon-size="3em"></icon-btn>
                 <span class="volume-value">100</span><span>%</span>
             </div>
+        </div>
+
+        <!-- 长按确认键打开播放设置；短按确认仍为播放/暂停 -->
+        <div class="play-menu visibility-hide">
+            <div class="play-menu-title">播放设置</div>
+            <div class="play-menu-list">
+                <text-btn data-action="speed">倍速 1x</text-btn>
+                <text-btn data-action="auto-next">自动连播 开</text-btn>
+                <text-btn data-action="completed-ratio">完成判定 98%</text-btn>
+                <text-btn data-action="episodes">选集</text-btn>
+                <text-btn data-action="restart">从头播放</text-btn>
+                <text-btn data-action="close">关闭</text-btn>
+            </div>
+            <div class="play-menu-hint">上下选择 · 确认执行 · 返回键关闭</div>
+        </div>
+
+        <div class="episode-panel visibility-hide">
+            <div class="episode-panel-title">选集</div>
+            <div class="episode-list scroll-y"></div>
+            <div class="episode-panel-hint">确认切换剧集 · 返回键返回设置</div>
         </div>
     </div>
 </body>

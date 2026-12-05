@@ -16,7 +16,8 @@ const {
     getPlaylistsByVidList,
     getVidsByFilter,
     getGroupNames,
-    getRecentVids
+    getRecentVids,
+    getRecommendCandidates
 } = require('./db/sql.js');
 const { getCachedPosterFilePathListByVids, processMissingPosterFiles } = require('./poster/poster.js');
 
@@ -143,6 +144,11 @@ function registerIpcHandlers({ getMainWindow }) {
     ipcMain.handle('get-recent-vids', async () => {
         log.info('db', '查询最近更新影视列表');
         return getRecentVids();
+    });
+
+    ipcMain.handle('get-recommend-candidates', async (ev, limit) => {
+        log.info('db', `查询随机推荐候选列表，条数: ${limit || 500}`);
+        return getRecommendCandidates(limit || 500);
     });
 }
 

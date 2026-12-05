@@ -174,6 +174,13 @@ dialog::backdrop {
 }
 
 dialog[open] {
+    position: fixed;
+    inset: 0;
+    width: fit-content;
+    height: fit-content;
+    max-height: 86vh;
+    margin: auto;
+    overflow: auto;
     animation: dialog-in 0.18s ease-out;
 }
 
@@ -425,21 +432,6 @@ dialog[open] {
     padding-top: 0.4em;
 }
 
-.detail-page .control-bar .favorite-btn {
-    --btn-bg: var(--color-surface);
-    --btn-padding: 0.55em 1.1em;
-    border: 1px solid var(--color-border);
-    border-radius: var(--border-radius-lg);
-}
-
-.detail-page .control-bar .play-btn {
-    --btn-bg: linear-gradient(135deg, var(--color-accent), #5b4bd6);
-    --btn-padding: 0.55em 1.2em;
-    border: 1px solid rgba(255, 255, 255, 0.18);
-    border-radius: var(--border-radius-lg);
-    box-shadow: var(--shadow-md), 0 0 24px rgba(124, 108, 255, 0.2);
-}
-
 .detail-page .poster-container {
     flex: 0 0 auto;
 }
@@ -534,14 +526,16 @@ dialog[open] {
  * 页面：update
  * ============================================================ */
 
-.update-page {
+.update-page,
+.recommend-page {
     width: 100%;
     height: 100dvh;
     display: flex;
     flex-direction: column;
 }
 
-.update-page .page-body {
+.update-page .page-body,
+.recommend-page .page-body {
     flex: 1 1 auto;
     min-height: 0;
     padding: 1em 2em 2em;
@@ -789,4 +783,180 @@ dialog[open] {
         scroll-behavior: auto !important;
         transition-duration: 0.001ms !important;
     }
+}
+
+/* ============================================================
+ * 共享工具条 / 确认弹窗
+ * ============================================================ */
+
+.page-toolbar {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 0.6em;
+    flex-wrap: wrap;
+}
+
+.page-toolbar-spacer {
+    flex: 1 1 auto;
+}
+
+.page-toolbar text-btn {
+    --btn-padding: 0.42em 0.82em;
+}
+
+.confirm-dialog[open] {
+    display: flex;
+    flex-direction: column;
+    gap: 1.2em;
+    min-width: min(30em, 86vw);
+}
+
+.confirm-message {
+    margin: 0;
+    color: var(--color-text);
+    font-size: 1.05em;
+    line-height: 1.6;
+    text-align: center;
+}
+
+.confirm-actions {
+    display: flex;
+    justify-content: center;
+    gap: 1em;
+}
+
+/* ============================================================
+ * 播放页：续播提示 / 播放设置 / 选集
+ * ============================================================ */
+
+.play-page .resume-tip {
+    position: fixed;
+    top: 2.2em;
+    left: 50%;
+    z-index: 20;
+    padding: 0.7em 1.2em;
+    transform: translateX(-50%);
+    border: 1px solid var(--color-border);
+    border-radius: var(--border-radius-pill);
+    background: linear-gradient(180deg, rgba(32, 32, 48, 0.86), rgba(14, 14, 22, 0.92));
+    box-shadow: var(--shadow-md);
+    color: var(--color-text);
+    font-size: 1.05em;
+    backdrop-filter: blur(12px);
+    transition: opacity 0.2s ease, visibility 0.2s ease, transform 0.2s ease;
+}
+
+.play-page .resume-tip.visibility-hide {
+    transform: translate(-50%, -8px);
+}
+
+.play-page .play-menu {
+    position: fixed;
+    inset: 0;
+    z-index: 30;
+    width: min(26em, 88vw);
+    height: max-content;
+    margin: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 0.9em;
+    padding: 1.2em;
+    border: 1px solid var(--color-border-strong);
+    border-radius: var(--border-radius-lg);
+    background: linear-gradient(160deg, rgba(30, 30, 44, 0.98), rgba(16, 16, 24, 0.98));
+    box-shadow: var(--shadow-lg);
+    backdrop-filter: blur(18px);
+    transition: opacity 0.2s ease, visibility 0.2s ease;
+}
+
+.play-page .play-menu-title,
+.play-page .episode-panel-title {
+    color: var(--color-text);
+    font-size: 1.1em;
+    font-weight: 600;
+    text-align: center;
+}
+
+.play-page .play-menu-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.55em;
+}
+
+.play-page .play-menu-list text-btn,
+.play-page .episode-list text-btn {
+    width: 100%;
+    --text-btn-width: 100%;
+}
+
+.play-page .play-menu-hint,
+.play-page .episode-panel-hint {
+    color: var(--color-text-muted);
+    font-size: 0.78em;
+    text-align: center;
+}
+
+.play-page .episode-panel {
+    position: fixed;
+    inset: 6% 8%;
+    z-index: 30;
+    display: flex;
+    flex-direction: column;
+    gap: 0.9em;
+    padding: 1.2em;
+    border: 1px solid var(--color-border-strong);
+    border-radius: var(--border-radius-lg);
+    background: linear-gradient(160deg, rgba(30, 30, 44, 0.98), rgba(16, 16, 24, 0.98));
+    box-shadow: var(--shadow-lg);
+    backdrop-filter: blur(18px);
+    transition: opacity 0.2s ease, visibility 0.2s ease;
+}
+
+.play-page .episode-list {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(9em, 1fr));
+    align-content: start;
+    gap: 0.65em;
+    padding: 0.3em;
+}
+
+.episode-badge,
+.series-badge {
+    margin-left: 0.45em;
+    color: var(--color-accent);
+    font-size: 0.78em;
+    font-variant-numeric: tabular-nums;
+}
+
+/* ============================================================
+ * 详情页：上次观看 / 从头播放
+ * ============================================================ */
+
+.detail-page .last-watch {
+    min-height: 1.4em;
+    color: var(--color-text-muted);
+    font-size: 0.9em;
+}
+
+/* ============================================================
+ * 历史页 / 推荐页：工具条与推荐理由
+ * ============================================================ */
+
+.history-page .page-body,
+.recommend-page .page-body {
+    flex: 1 1 auto;
+    min-height: 0;
+}
+
+.recommend-page .recommend-reason {
+    color: var(--color-text-muted);
+    font-size: 0.9em;
+}
+
+.recommend-page .recommend-reason strong {
+    color: var(--color-accent);
+    font-weight: 600;
 }

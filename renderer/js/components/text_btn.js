@@ -24,30 +24,32 @@ const TEXT_BUTTON_STYLE = `
         justify-content: center;
         align-items: center;
         padding: var(--btn-padding, 0.45em 0.75em);
-        border: 1px solid var(--color-border);
+        border: 1px solid transparent;
         border-radius: var(--border-radius);
-        background-color: var(--btn-bg, var(--color-surface));
+        background-color: var(--btn-bg, transparent);
         color: var(--color-text);
         font-size: var(--font-size);
         white-space: nowrap;
-        transition: background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease, box-shadow 0.18s ease, transform 0.18s ease;
+        transition: background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease, box-shadow 0.18s ease, transform 0.18s ease, filter 0.18s ease;
     }
     .btn:hover{
-        border-color: var(--color-border-strong);
         background-color: var(--btn-hover-bg-color);
+        filter: brightness(1.08);
     }
     :host(.focus) .btn{
-        border-color: var(--focus-ring-color);
         color: #fff;
     }
     :host(:active) .btn{
         transform: scale(0.98);
     }
     :host([selected]) .btn{
-        border-color: transparent;
-        background: linear-gradient(135deg, var(--color-accent), #5b4bd6);
+        border-color: rgba(124, 108, 255, 0.55);
+        background-color: var(--color-accent-soft);
+        color: var(--color-accent-strong);
+        box-shadow: none;
+    }
+    :host([selected].focus) .btn{
         color: #fff;
-        box-shadow: var(--shadow-sm), 0 0 18px rgba(124, 108, 255, 0.28);
     }
 `;
 

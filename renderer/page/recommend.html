@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>随机推荐</title>
+    <link rel="stylesheet" href="../css/Theme.css">
+    <link rel="stylesheet" href="../css/common.css">
+    <script src="../js/components/poster_card.js"></script>
+    <script src="../js/components/text_btn.js"></script>
+    <script src="../js/utils.js"></script>
+    <script src="../js/core/store.js"></script>
+    <script src="../js/core/focus.js"></script>
+    <script src="../js/core/page.js"></script>
+    <script src="../js/core/posters.js"></script>
+    <script src="../js/gamepad.js"></script>
+    <script src="../js/keyboard_simulate.js"></script>
+    <script src="../js/page/recommend.js"></script>
+</head>
+
+<body>
+    <div class="page-container recommend-page">
+        <div class="page-titlebar">
+            <span class="page-title">随机推荐</span>
+            <span class="page-hint">按返回键回到上一页</span>
+        </div>
+        <div class="page-toolbar">
+            <span class="recommend-reason">正在生成推荐…</span>
+            <span class="page-toolbar-spacer"></span>
+            <text-btn data-action="refresh">换一批</text-btn>
+            <text-btn data-action="remove">不感兴趣</text-btn>
+        </div>
+        <div class="page-body card-grid empty-center" data-empty-text="暂无推荐"></div>
+    </div>
+</body>
+
+</html>

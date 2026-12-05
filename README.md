@@ -8,10 +8,14 @@
 - 目录页记忆：已确认的筛选条件与上次浏览到的卡片会持久化，从详情页返回后继续浏览
 - 详情页：海报、简介、演员 / 导演 / 编剧、多播放来源站点与剧集列表切换
 - 播放页：使用本地内置的 [hls.js](https://github.com/video-dev/hls.js) 播放 m3u8 HLS 流媒体（不支持时回退原生 HLS）
-- 收藏与观看历史（localStorage 持久化）
+- 收藏与观看历史（localStorage 持久化）：进度按「站点 + 剧集名称/URL」稳定记录，源站剧集增删/重排后仍能命中同一集；再次播放自动续播，并显示「已从 xx:xx 继续播放」提示
+- 历史页：分页加载、全部 / 未看完 / 已看完筛选、删除模式删除单条、清空全部（均带确认弹窗），卡片显示剧集名、相对观看时间与进度
+- 详情页：显示上次观看位置，提供「继续播放 / 从头播放」；选集列表标记已看完 / 观看百分比
+- 播放页：长按确认键打开播放设置，可调倍速、自动连播、完成判定阈值，支持选集面板与自动下一集；记住音量 / 倍速
+- 随机推荐：根据观看历史的 Top3 标签按比例从最近更新的影视中随机推荐 10 部；支持推荐理由、换一批、不感兴趣、类型多样性与随机探索；从详情返回保留同一批推荐与焦点
+- 一周更新页渐进渲染：影视信息分块拉取、先展示卡片再异步补海报（首页入口已隐藏，页面与逻辑保留）
 - 海报图片按需下载并缓存到本地，缺失海报异步补下并推送渲染进程；明确返回 404 / 410 的失效 URL 会从 `t_poster` 删除，等待后续每日更新补充新 URL（主动取消、超时、5xx 等临时失败不会删除）
 - 每日增量更新：独立 worker 线程下载 → 解压 → 解析 → 写库，不阻塞主进程 / 渲染进程
-- 一周更新页渐进渲染：影视信息分块拉取、先展示卡片再异步补海报
 - 游戏手柄 / 键盘模拟导航（TV 风格操作），焦点唯一性自愈与自动收敛
 
 ## 技术栈
@@ -67,7 +71,7 @@
 │   │   ├── keyboard_simulate.js #   键盘 → 手柄事件模拟
 │   │   └── utils.js             #   网格列数、海报路径、页面导航等纯工具
 │   ├── img/                     #   图标与默认海报
-│   └── page/                    #   loading / home / catalog / detail / history / play / update
+│   └── page/                    #   loading / home / catalog / detail / history / update / recommend / play
 ├── tests/                       # Electron 无头端到端冒烟测试
 ├── media.db.xz                  # 初始数据库压缩包（首次运行解压；打包时放到可执行文件同级）
 ├── site_cfg.json                # 站点配置（site_name → 标题映射）
@@ -189,7 +193,10 @@ npm start
   - `bindGamepad` 绑定 `gp:*` 事件（含长按），处理器执行前先自愈。
 - `core/page.js`：`Page.start({ focus, handlers, posterUpdates, init })` 统一页面启动顺序。
 - `core/posters.js`：海报卡片创建、渲染、批量填充 URL；`fillPosterUrlsLater` 在下一帧再请求海报，保证卡片优先展示。
-- `core/store.js`：`window.Store` 集中管理 localStorage：收藏、观看历史、当前播放上下文、目录筛选条件、目录浏览位置。
+- `core/store.js`：`window.Store` 集中管理 localStorage：收藏、观看历史、独立进度存储（`historyProgress`）、当前播放上下文、播放设置、推荐页状态、目录筛选条件与浏览位置。
+  - 进度按「vid + 站点 + 剧集名称/URL key」保存，每部影视最多保留 100 集，历史最多保留 2000 条；
+  - 旧版本嵌套在 `historyObjects` 里的进度会在首次读取时自动迁移到独立 key；
+  - 写入带异常保护，避免 localStorage 满时产生未捕获错误。
 - `utils.js`：只保留纯工具（网格列数、海报路径转换、页面导航、DOM ready）。
 
 ### 页面控制器
@@ -200,9 +207,10 @@ npm start
 | home.html | `page/home.js` | 收藏列表 + 标题栏导航 |
 | catalog.html | `page/catalog.js` + `page/catalog-menu.js` | 海报网格与分页；筛选弹窗独立成类 |
 | detail.html | `page/detail.js` | 影视详情、站点/剧集切换、收藏 |
-| history.html | `page/history.js` | 观看历史列表 |
-| update.html | `page/update.js` | 一周更新，按天分组、分块渐进渲染 |
-| play.html | `page/play.js` | HLS 播放与播放控制 |
+| history.html | `page/history.js` | 历史分页、筛选、删除模式、剧集/时间/进度展示 |
+| update.html | `page/update.js` | 一周更新，按天分组、分块渐进渲染（首页入口已隐藏） |
+| recommend.html | `page/recommend.js` | 推荐批次持久化、推荐理由、换一批、不感兴趣、多样性 |
+| play.html | `page/play.js` | HLS 播放、续播提示、播放设置、选集、自动连播、进度保存 |
 
 目录页状态：
 - 筛选条件仅在点「确认筛选条件」时写入 `Store.catalogFilter`，关闭弹窗放弃未确认选择；
@@ -221,6 +229,7 @@ npm start
 | `getGroupNames()` | 获取影视类型列表 |
 | `getSiteCfg()` | 获取站点配置 |
 | `getRecentVids()` | 获取最近更新列表 |
+| `getRecommendCandidates(limit)` | 获取最近更新候选（vid + tags + media_type），用于随机推荐 |
 | `onUpdatePoster(cb)` | 监听海报下载完成推送 |
 | `onDbInitFailed(cb)` | 监听数据库初始化失败（loading 页使用） |
 | `gotoPage(oldPage, newPage)` | 页面跳转 |
@@ -229,9 +238,11 @@ npm start
 
 ## 输入控制
 
-- 手柄：`gamepad.js` 发出 `gp:up` / `gp:down` / `gp:left` / `gp:right` / `gp:confirm` / `gp:back` 及对应长按事件。
-- 键盘：`keyboard_simulate.js` 将按键模拟为上述手柄事件（开发与打包环境均启用）。
-- 播放页支持：确认键播放 / 暂停，左右键快退 / 快进 5 秒，长按连续时移，上下键调节音量，返回键回上一页。
+- 手柄：`gamepad.js` 发出 `gp:up` / `gp:down` / `gp:left` / `gp:right` / `gp:confirm` / `gp:confirm-long` / `gp:back` 及方向键长按事件。
+- 键盘：`keyboard_simulate.js` 将按键模拟为上述手柄事件（开发与打包环境均启用）；长按 J 对应 `gp:confirm-long`。
+- 播放页：确认键播放 / 暂停，长按确认键打开播放设置，左右键快退 / 快进 5 秒，长按连续时移，上下键调节音量，返回键关闭菜单 / 回上一页。
+- 历史页：删除模式确认键删除单条，返回键退出删除模式；清空全部需二次确认。
+- 推荐页：上方向键进入工具条，「换一批 / 不感兴趣」通过确认键执行。
 
 ## 测试
 
@@ -241,8 +252,12 @@ npm test
 
 使用 Electron 无头模式（`--headless --no-sandbox --disable-gpu`）加载各页面，注入桩 `window.moebox` 与预置 localStorage，覆盖：
 
-- loading / home / history / update / catalog / detail / play 页面加载与渲染；
+- loading / home / history / update / recommend / catalog / detail / play 页面加载与渲染；
 - 焦点唯一性、方向键导航、单卡片边界、焦点丢失自愈、重复焦点收敛；
+- 历史进度条 / 已看完标记、相对观看时间、筛选、删除单条、清空全部、进度按剧集名称稳定命中；
+- 随机推荐数量、排除历史、推荐理由、批次/焦点恢复、换一批、不感兴趣补位；
+- 详情页上次观看、继续播放 / 从头播放、选集进度标记；
+- 播放页长按确认打开设置、倍速、自动连播、完成阈值、选集面板；
 - 目录筛选弹窗开合与内部层级导航；
 - 筛选条件持久化、浏览位置恢复；
 - 一周更新页在「海报请求未完成时」卡片与焦点已就绪。

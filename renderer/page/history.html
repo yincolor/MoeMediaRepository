@@ -8,6 +8,7 @@
     <link rel="stylesheet" href="../css/Theme.css">
     <link rel="stylesheet" href="../css/common.css">
     <script src="../js/components/poster_card.js"></script>
+    <script src="../js/components/text_btn.js"></script>
     <script src="../js/utils.js"></script>
     <script src="../js/core/store.js"></script>
     <script src="../js/core/focus.js"></script>
@@ -22,9 +23,25 @@
     <div class="page-container history-page">
         <div class="page-titlebar">
             <span class="page-title">观看历史</span>
-            <span class="page-hint">按返回键回到上一页</span>
+            <span class="page-hint">按返回键回到上一页 · 选择「删除」可删除单条记录</span>
+        </div>
+        <div class="page-toolbar">
+            <text-btn data-filter="all" selected>全部</text-btn>
+            <text-btn data-filter="unfinished">未看完</text-btn>
+            <text-btn data-filter="finished">已看完</text-btn>
+            <span class="page-toolbar-spacer"></span>
+            <text-btn data-action="manage">删除</text-btn>
+            <text-btn data-action="clear">清空历史</text-btn>
         </div>
         <div class="page-body card-grid scroll-y empty-center" data-empty-text="没有历史记录"></div>
+
+        <dialog id="history-confirm" class="confirm-dialog">
+            <p class="confirm-message"></p>
+            <div class="confirm-actions">
+                <text-btn data-dialog-action="cancel">取消</text-btn>
+                <text-btn data-dialog-action="delete">删除</text-btn>
+            </div>
+        </dialog>
     </div>
 </body>
 

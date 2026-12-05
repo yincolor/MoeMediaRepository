@@ -16,13 +16,24 @@
 (function () {
     'use strict';
 
-    const focus = new window.FocusController();
+    const focus = new window.FocusController({
+        onChange(element) {
+            if (!element || !seriesContainer() || !seriesContainer().contains(element)) return;
+            const index = seriesItems().indexOf(element);
+            if (index < 0 || !Array.isArray(seriesData)) return;
+            selectedSeriesIndex = index;
+            updateLastWatchHint(seriesData[index], index);
+            updatePlayButtonLabel(seriesData[index], index);
+        }
+    });
 
     let currentVid = null;
     let playlists = null;
     let currentSite = null;
     let seriesData = null;
     let siteCfg = null;
+    let selectedSeriesIndex = 0;
+    let progressResolver = null;
 
     /* ======================== DOM 查询 ======================== */
 
@@ -118,9 +129,9 @@
             toggleFavorite();
             return;
         }
-        if (action === 'play') {
+        if (action === 'play' || action === 'play_from_start') {
             if (currentSite && seriesData && seriesData.length > 0) {
-                playSeries(0);
+                playSeries(currentSeriesIndex(), { fromStart: action === 'play_from_start' });
             }
             return;
         }
@@ -163,39 +174,74 @@
         button.textContent = label;
     }
 
-    function playSeries(seriesIndex) {
+    /** 当前焦点所在剧集；焦点不在剧集区时退回上次选中的剧集 */
+    function currentSeriesIndex() {
+        if (focus.isIn(seriesContainer())) {
+            const index = seriesItems().indexOf(focus.current);
+            if (index >= 0) return index;
+        }
+        return selectedSeriesIndex;
+    }
+
+    function playSeries(seriesIndex, options = {}) {
         const item = seriesData[seriesIndex];
         if (!item) return;
 
         localStorage.setItem('playingM3U8Url', item.url);
         window.Store.setCurrentSite(currentSite);
         window.Store.setCurrentPlayIndex(seriesIndex);
+        window.Store.setCurrentEpisodeName(item.name);
+        window.Store.setCurrentEpisodeUrl(item.url);
+        window.Store.setPlayFromStart(Boolean(options.fromStart));
         if (currentVid) {
-            window.Store.addHistoryObject(currentVid, currentSite, seriesIndex);
+            window.Store.addHistoryObject(currentVid, currentSite, seriesIndex, {
+                name: item.name,
+                url: item.url
+            });
         }
         window.utils.gotoPage('detail.html', 'play.html');
     }
 
-    /* ======================== 播放链接解析 ======================== */
+    /* ======================== 剧集进度 / 上次观看 ======================== */
 
-    /**
-     * 解析播放链接文本：
-     * 格式：`集名$m3u8URL#集名$m3u8URL`，多个分组用 `$$$` 分隔
-     * @param {string} urlListStr - 播放链接文本
-     * @returns {Array<{name: string, url: string}>} - 剧集列表
-     */
-    function parsePlayList(urlListStr) {
-        if (!urlListStr) return [];
+    function getEpisodeProgress(item, index) {
+        if (!currentVid || !currentSite || !item) return null;
+        if (!progressResolver) {
+            progressResolver = window.Store.createHistoryProgressResolver(currentVid, currentSite);
+        }
+        return progressResolver(index, item.name, item.url);
+    }
 
-        return urlListStr.split('$$$')
-            .flatMap((group) => group.split('#'))
-            .map((episode) => episode.trim().split('$'))
-            .filter((parts) => parts.length >= 2)
-            .map(([name, url]) => ({
-                name: name.trim(),
-                url: (url || '').trim()
-            }))
-            .filter((item) => item.url && item.url.toLowerCase().endsWith('.m3u8'));
+    function updateLastWatchHint(item, index) {
+        const hint = document.querySelector('.last-watch');
+        if (!hint) return;
+
+        if (!item) {
+            hint.textContent = '';
+            return;
+        }
+
+        const label = item.name || `第${index + 1}集`;
+        const progress = getEpisodeProgress(item, index);
+        if (!progress) {
+            hint.textContent = `${label} · 尚未观看`;
+            return;
+        }
+        if (progress.completed) {
+            hint.textContent = `${label} · 已看完，播放将从头开始`;
+            return;
+        }
+
+        const current = window.utils.formatDuration(progress.time);
+        const total = window.utils.formatDuration(progress.duration);
+        hint.textContent = `上次看到 ${label} · ${current} / ${total}`;
+    }
+
+    function updatePlayButtonLabel(item, index) {
+        const button = document.querySelector('.play-btn');
+        if (!button) return;
+        const progress = getEpisodeProgress(item, index);
+        button.textContent = progress && !progress.completed ? '继续播放' : '开始播放';
     }
 
     /* ======================== 渲染 ======================== */
@@ -266,14 +312,32 @@
         container.innerHTML = '';
         series.forEach((item, index) => {
             const button = document.createElement('text-btn');
-            button.textContent = item.name;
             button.setAttribute('data-index', index);
+
+            const name = document.createElement('span');
+            name.textContent = item.name;
+            button.appendChild(name);
+
+            const progress = getEpisodeProgress(item, index);
+            if (progress) {
+                const badge = document.createElement('span');
+                badge.className = 'series-badge';
+                badge.textContent = progress.completed
+                    ? '已看完'
+                    : `${Math.round((progress.time / progress.duration) * 100)}%`;
+                button.appendChild(badge);
+            }
             container.appendChild(button);
         });
 
         const items = seriesItems();
         if (items.length > 0) {
-            focus.moveToItem(items, focusIndex || 0);
+            selectedSeriesIndex = Math.min(Math.max(Number(focusIndex) || 0, 0), items.length - 1);
+            focus.moveToItem(items, selectedSeriesIndex);
+        } else {
+            selectedSeriesIndex = 0;
+            updateLastWatchHint(null, 0);
+            updatePlayButtonLabel(null, 0);
         }
     }
 
@@ -287,10 +351,39 @@
         });
 
         currentSite = siteName;
+        progressResolver = window.Store.createHistoryProgressResolver(currentVid, currentSite);
         if (playlists && playlists[currentVid]) {
-            seriesData = parsePlayList(playlists[currentVid][siteName]);
+            seriesData = window.utils.parsePlayList(playlists[currentVid][siteName]);
             renderSeriesList(seriesData, focusIndex);
+
+            const item = seriesData[selectedSeriesIndex];
+            window.Store.setCurrentSite(siteName);
+            window.Store.setCurrentPlayIndex(selectedSeriesIndex);
+            window.Store.setCurrentEpisodeName(item ? item.name : '');
+            window.Store.setCurrentEpisodeUrl(item ? item.url : '');
+            updateLastWatchHint(item, selectedSeriesIndex);
+            updatePlayButtonLabel(item, selectedSeriesIndex);
         }
+    }
+
+    /** 根据历史里保存的剧集名称/URL 找到新列表中的下标，失败时退回旧下标 */
+    function findEpisodeIndex(series, historyEntry) {
+        if (!Array.isArray(series) || series.length === 0) return 0;
+        if (!historyEntry) return 0;
+
+        if (historyEntry.episodeName) {
+            const byName = series.findIndex((item) => item.name === historyEntry.episodeName);
+            if (byName >= 0) return byName;
+        }
+        if (historyEntry.episodeUrl) {
+            const byUrl = series.findIndex((item) => item.url === historyEntry.episodeUrl);
+            if (byUrl >= 0) return byUrl;
+        }
+
+        const fallback = parseInt(historyEntry.playIndex, 10);
+        return Number.isInteger(fallback) && fallback >= 0
+            ? Math.min(fallback, series.length - 1)
+            : 0;
     }
 
     /* ======================== 数据加载 ======================== */
@@ -328,13 +421,12 @@
                 if (sites.length > 0) {
                     renderSiteList(sites);
 
-                    // 从观看历史进入时，恢复上次的站点与剧集
-                    const lastSite = window.Store.getCurrentSite();
-                    const lastPlayIndex = parseInt(window.Store.getCurrentPlayIndex(), 10);
+                    // 仅当当前影视存在观看历史时，恢复上次站点与剧集；否则从第一集开始
+                    const historyEntry = window.Store.getHistoryObject(currentVid);
+                    const lastSite = historyEntry && historyEntry.site;
                     const initialSite = (lastSite && sites.includes(lastSite)) ? lastSite : sites[0];
-                    const initialPlayIndex = Number.isInteger(lastPlayIndex) && lastPlayIndex >= 0
-                        ? lastPlayIndex
-                        : 0;
+                    const initialSeries = window.utils.parsePlayList(sitePlaylists[initialSite]);
+                    const initialPlayIndex = findEpisodeIndex(initialSeries, historyEntry);
                     switchSite(initialSite, initialPlayIndex);
                 }
             }

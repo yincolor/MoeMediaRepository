@@ -20,6 +20,18 @@ const INFOS = [
     { vid: 103, name: '测试剧集', media_type: '电视剧', area: '中国', year: '2022', tags: [], intro: '测试简介三' }
 ];
 
+// 推荐页候选数据：均带相同的 Top3 标签，排除历史后仍足够选出 10 个
+const RECOMMEND = Array.from({ length: 12 }, (_, index) => ({
+    vid: 201 + index,
+    name: `推荐测试${index + 1}`,
+    media_type: '动画',
+    area: '日本',
+    year: '2024',
+    tags: ['奇幻', '冒险', '动作'],
+    intro: '推荐测试简介'
+}));
+INFOS.push(...RECOMMEND);
+
 const PLAYLISTS = {
     101: {
         siteA: '第1集$https://example.com/ep1.m3u8#第2集$https://example.com/ep2.m3u8'
@@ -37,11 +49,23 @@ window.__posterRequestResolved = false;
 localStorage.setItem('currentVid', '101');
 localStorage.setItem('currentSite', 'siteA');
 localStorage.setItem('currentPlayIndex', '0');
+localStorage.removeItem('currentEpisodeName');
+localStorage.removeItem('currentEpisodeUrl');
+localStorage.removeItem('playFromStart');
+localStorage.removeItem('historyProgress');
 localStorage.setItem('historyObjects', JSON.stringify({
     maxIndex: 2,
     vids: {
-        101: { index: 1, site: 'siteA', playIndex: 0 },
-        102: { index: 0, site: 'siteA', playIndex: 0 }
+        101: {
+            index: 1, site: 'siteA', playIndex: 0,
+            updatedAt: Date.now() - 2 * 86400000,
+            progress: { siteA: { 0: { time: 1200, duration: 3600, completed: false } } }
+        },
+        102: {
+            index: 0, site: 'siteA', playIndex: 0,
+            updatedAt: Date.now() - 86400000,
+            progress: { siteA: { 0: { time: 3600, duration: 3600, completed: true } } }
+        }
     }
 }));
 
@@ -75,6 +99,7 @@ const moebox = {
     getGroupNames: async () => ['动画', '电影', '电视剧'],
     getSiteCfg: async () => ({ siteA: { name: 'siteA', title: '测试站点' } }),
     getRecentVids: async () => RECENT,
+    getRecommendCandidates: async () => RECOMMEND.map((item) => ({ vid: item.vid, tags: item.tags, media_type: item.media_type })),
     onUpdatePoster: () => {},
     onDbInitFailed: () => {}
 };

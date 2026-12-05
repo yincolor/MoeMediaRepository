@@ -29,6 +29,7 @@ const ICON_BUTTON_STYLE = `
         height: auto;
         gap: var(--gap);
         padding: var(--btn-padding, 0.35em 0.6em);
+        border: 1px solid transparent;
         border-radius: var(--border-radius);
         background-color: var(--btn-bg, transparent);
         color: inherit;
