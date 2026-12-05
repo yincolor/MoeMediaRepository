@@ -418,6 +418,10 @@
     function init() {
         playbackSettings = window.Store.getPlaybackSettings();
         appSettings = window.Store.getAppSettings();
+        // 焦点在行内控件上，但视觉边框在整行：滚动目标标记为整行
+        document.querySelectorAll('.setting-row').forEach((row) => {
+            row.dataset.focusScroll = '';
+        });
         renderAll();
         bindPointer();
         refreshCacheStats();

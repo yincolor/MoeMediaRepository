@@ -40,9 +40,7 @@
             }
             this.current = element;
             element.classList.add(this.className);
-            if (element.scrollIntoView) {
-                element.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
-            }
+            FocusController.scrollIntoViewWithMargin(element);
             if (this.onChange) {
                 this.onChange(this.current);
             }
@@ -169,6 +167,17 @@
             }
             this.set(items[targetIndex]);
             return true;
+        }
+
+        /**
+         * 滚动焦点目标并预留焦点环安全边距（实现见 utils.js，play 页也可复用）。
+         * @param {Element} element
+         * @param {{margin?: number, behavior?: 'auto'|'smooth'}} [options]
+         */
+        static scrollIntoViewWithMargin(element, options = {}) {
+            if (global.utils && typeof global.utils.scrollIntoViewWithMargin === 'function') {
+                global.utils.scrollIntoViewWithMargin(element, options);
+            }
         }
 
         /**

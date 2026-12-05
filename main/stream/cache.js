@@ -149,17 +149,81 @@ async function init(options) {
 
 /* ======================== URL 封装 / 解析 ======================== */
 
-/**
- * 把原始 URL 包装成缓存协议 URL
- * @param {string} url
- */
-function wrapUrl(url) {
-    const token = Buffer.from(String(url), 'utf8').toString('base64url');
-    return `${SCHEME}://s/${token}`;
+
+/** base32 小写编码：hostname 会被 Chromium 规范化为小写，base32 不受影响 */
+const BASE32_ALPHABET = 'abcdefghijklmnopqrstuvwxyz234567';
+
+function encodeBase32(text) {
+    const bytes = Buffer.from(String(text), 'utf8');
+    let bits = 0;
+    let value = 0;
+    let output = '';
+    for (const byte of bytes) {
+        value = (value << 8) | byte;
+        bits += 8;
+        while (bits >= 5) {
+            output += BASE32_ALPHABET[(value >>> (bits - 5)) & 31];
+            bits -= 5;
+        }
+    }
+    if (bits > 0) {
+        output += BASE32_ALPHABET[(value << (5 - bits)) & 31];
+    }
+    return output;
+}
+
+function decodeBase32(encoded) {
+    let bits = 0;
+    let value = 0;
+    const bytes = [];
+    for (const char of String(encoded).toLowerCase()) {
+        const index = BASE32_ALPHABET.indexOf(char);
+        if (index < 0) continue;
+        value = (value << 5) | index;
+        bits += 5;
+        if (bits >= 8) {
+            bytes.push((value >>> (bits - 8)) & 0xff);
+            bits -= 8;
+        }
+    }
+    return Buffer.from(bytes).toString('utf8');
+}
+
+function encodeOriginHost(origin) {
+    const encoded = encodeBase32(origin);
+    const chunks = encoded.match(/.{1,48}/g) || [''];
+    return `${chunks.join('.')}.s`;
 }
 
 /**
- * 从缓存协议 URL 还原原始 URL
+ * 把原始 URL 包装成缓存协议 URL。
+ * 新格式：moe-stream://<originBase32>.s/<原始 path><原始 search>
+ * origin（协议 + 主机 + 端口）放入 hostname，路径/查询串保持原样，
+ * 这样 hls.js 解析播放列表里的相对地址时 origin 不会丢失。
+ *
+ * @param {string} url
+ */
+function wrapUrl(url) {
+    let parsed;
+    try {
+        parsed = new URL(String(url));
+    } catch (error) {
+        return String(url);
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return String(url);
+
+    const auth = parsed.username
+        ? `${parsed.username}${parsed.password ? `:${parsed.password}` : ''}@`
+        : '';
+    const origin = `${parsed.protocol}//${auth}${parsed.host}`;
+    return `${SCHEME}://${encodeOriginHost(origin)}${parsed.pathname || '/'}${parsed.search}`;
+}
+
+/**
+ * 从缓存协议 URL 还原原始 URL。
+ * 兼容：
+ *  - 新格式 moe-stream://<originBase32>.s/<path>
+ *  - 旧格式 moe-stream://s/<base64url(完整 URL)>
  * @param {string} wrapped
  * @returns {string|null}
  */
@@ -167,6 +231,21 @@ function unwrapUrl(wrapped) {
     try {
         const parsed = new URL(wrapped);
         if (parsed.protocol !== `${SCHEME}:`) return null;
+
+        const host = (parsed.hostname || '').toLowerCase();
+        if (host.endsWith('.s')) {
+            const origin = decodeBase32(host.slice(0, -2).split('.').join(''));
+            if (!/^https?:\/\/[^/?#]+$/i.test(origin)) return null;
+            const target = `${origin.replace(/\/$/, '')}${parsed.pathname || '/'}${parsed.search}`;
+            try {
+                const checked = new URL(target);
+                return checked.protocol === 'http:' || checked.protocol === 'https:' ? target : null;
+            } catch (error) {
+                return null;
+            }
+        }
+
+        // 兼容旧格式
         const token = parsed.pathname.replace(/^\/+/, '');
         if (!token) return null;
         const url = Buffer.from(token, 'base64url').toString('utf8');

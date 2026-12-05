@@ -17,23 +17,21 @@
     const STORE_NAME = 'app';
     const FALLBACK_PREFIX = 'moe.db:';
 
-    /** 旧版本 localStorage 中保存为原始字符串的 key（其余 key 都是 JSON） */
-    const RAW_LEGACY_KEYS = new Set([
-        'currentVid', 'currentSite', 'currentPlayIndex',
-        'currentEpisodeName', 'currentEpisodeUrl'
-    ]);
-    /** 旧版本用 '1' 表示 true 的一次性标记 */
-    const FLAG_LEGACY_KEYS = new Set(['playFromStart', 'recommendRestorePending']);
-    /** 旧版本遗留、无需保留的 key（直接删除） */
-    const DROP_LEGACY_KEYS = ['playingM3U8Url'];
-    /** 需要迁移的旧 localStorage key */
+    /**
+     * 需要迁移到 localforage 的旧 localStorage key（均为持久数据）。
+     * 临时跨页数据（当前播放上下文/一次性标记/浏览位置）由 core/session.js
+     * 迁移到 sessionStorage，不在这里处理。
+     */
     const LEGACY_KEYS = [
         'favoriteVids', 'historyObjects', 'historyProgress',
+        'playbackSettings', 'appSettings',
+        'recommendState', 'catalogFilter'
+    ];
+    /** 旧版本曾持久化、现已改由 sessionStorage 保存的 key，启动时清理掉 */
+    const OBSOLETE_PERSISTED_KEYS = [
         'currentVid', 'currentSite', 'currentPlayIndex',
-        'currentEpisodeName', 'currentEpisodeUrl',
-        'playFromStart', 'playbackSettings', 'appSettings',
-        'recommendState', 'recommendRestorePending',
-        'catalogFilter', 'catalogPosition'
+        'currentEpisodeName', 'currentEpisodeUrl', 'playingUrl',
+        'playFromStart', 'recommendRestorePending', 'catalogPosition'
     ];
 
     const memory = new Map();
@@ -111,7 +109,7 @@
     }
 
     /**
-     * 迁移旧版 localStorage 数据（读取后删除旧 key）
+     * 迁移旧版 localStorage 中的持久数据到 localforage（读取后删除旧 key）
      */
     async function importLegacyLocalStorage() {
         for (const key of LEGACY_KEYS) {
@@ -124,14 +122,10 @@
             if (raw === null) continue;
 
             let value = raw;
-            if (FLAG_LEGACY_KEYS.has(key)) {
-                value = raw === '1' || raw === 'true';
-            } else if (!RAW_LEGACY_KEYS.has(key)) {
-                try {
-                    value = JSON.parse(raw);
-                } catch (error) {
-                    // 旧数据不是合法 JSON，按原始字符串迁移
-                }
+            try {
+                value = JSON.parse(raw);
+            } catch (error) {
+                // 旧数据不是合法 JSON，按原始字符串迁移
             }
 
             memory.set(key, value);
@@ -140,14 +134,6 @@
                 localStorage.removeItem(key);
             } catch (error) {
                 console.warn(`[Storage] 迁移旧配置 ${key} 失败:`, error);
-            }
-        }
-
-        for (const key of DROP_LEGACY_KEYS) {
-            try {
-                localStorage.removeItem(key);
-            } catch (error) {
-                // 忽略清理失败
             }
         }
     }
@@ -159,6 +145,13 @@
             memory.set(key, value);
         });
         await importLegacyLocalStorage();
+
+        // 清理旧版本遗留在 localforage 中的临时字段（现在只由 sessionStorage 管理）
+        for (const key of OBSOLETE_PERSISTED_KEYS) {
+            if (!memory.has(key)) continue;
+            memory.delete(key);
+            await adapter.removeItem(key).catch(() => {});
+        }
 
         // ready 之前发生的写入优先于磁盘内容
         for (const key of pendingBeforeReady) {

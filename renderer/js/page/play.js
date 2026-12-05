@@ -465,7 +465,7 @@
         items.forEach((item, itemIndex) => {
             item.classList.toggle('focus', itemIndex === menuFocusIndex);
         });
-        items[menuFocusIndex].scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        window.utils.scrollIntoViewWithMargin(items[menuFocusIndex], { behavior: 'auto' });
     }
 
     function openPlayMenu() {
@@ -603,7 +603,7 @@
         items.forEach((item, itemIndex) => {
             item.classList.toggle('focus', itemIndex === episodeFocusIndex);
         });
-        items[episodeFocusIndex].scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        window.utils.scrollIntoViewWithMargin(items[episodeFocusIndex], { behavior: 'auto' });
     }
 
     function moveEpisodeFocus(dx, dy) {
@@ -971,18 +971,66 @@
         return appSettings.streamCacheEnabled ? scheme : null;
     }
 
+
+    /** base32 小写编码：放进 hostname 后即使被 Chromium 转成小写也不会损坏 */
+    const BASE32_ALPHABET = 'abcdefghijklmnopqrstuvwxyz234567';
+
+    function encodeBase32(text) {
+        const bytes = new TextEncoder().encode(text);
+        let bits = 0;
+        let value = 0;
+        let output = '';
+        for (const byte of bytes) {
+            value = (value << 8) | byte;
+            bits += 8;
+            while (bits >= 5) {
+                output += BASE32_ALPHABET[(value >>> (bits - 5)) & 31];
+                bits -= 5;
+            }
+        }
+        if (bits > 0) {
+            output += BASE32_ALPHABET[(value << (5 - bits)) & 31];
+        }
+        return output;
+    }
+
+    function encodeOriginHost(origin) {
+        const encoded = encodeBase32(origin);
+        const chunks = encoded.match(/.{1,48}/g) || [''];
+        return `${chunks.join('.')}.s`;
+    }
+
     /**
-     * 把原始流媒体 URL 包装成缓存协议 URL（base64url，避免查询串里的特殊字符被 URL 规范化）
+     * 把原始流媒体 URL 包装成缓存协议 URL。
+     *
+     * origin（协议 + 主机 + 端口）用 base32 小写编码后放进 hostname，
+     * 路径/查询串保持原样：
+     *   moe-stream://<originBase32>.s/a/index.m3u8
+     *   + enc.key -> moe-stream://<originBase32>.s/a/enc.key
+     * 这样 hls.js 解析播放列表里的相对地址（AES-128 的 enc.key、相对分片）时，
+     * hostname 里的 origin 不会丢失，主进程可以还原真实地址。
+     * 旧版把整条 URL 塞进 path，相对地址会退化成 moe-stream://s/enc.key 而无法还原。
+     *
+     * @param {string} scheme
      * @param {string} url
      * @returns {string}
      */
     function toStreamCacheUrl(scheme, url) {
-        if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) return url;
-        const bytes = new TextEncoder().encode(url);
-        let binary = '';
-        for (const byte of bytes) binary += String.fromCharCode(byte);
-        const token = btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-        return `${scheme}://s/${token}`;
+        if (typeof url !== 'string') return url;
+        if (url.startsWith(`${scheme}://`)) return url;
+        let parsed;
+        try {
+            parsed = new URL(url);
+        } catch (error) {
+            return url;
+        }
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return url;
+
+        const auth = parsed.username
+            ? `${parsed.username}${parsed.password ? `:${parsed.password}` : ''}@`
+            : '';
+        const origin = `${parsed.protocol}//${auth}${parsed.host}`;
+        return `${scheme}://${encodeOriginHost(origin)}${parsed.pathname || '/'}${parsed.search}`;
     }
 
     /**

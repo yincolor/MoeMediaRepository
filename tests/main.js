@@ -327,7 +327,7 @@ async function testUpdate() {
 
 async function testRecommend() {
     log('\n[recommend.html]');
-    await evaluate(`localStorage.removeItem('recommendState'); localStorage.removeItem('recommendRestorePending'); window.Storage.remove('recommendState'); window.Storage.remove('recommendRestorePending');`);
+    await evaluate(`localStorage.removeItem('recommendState'); localStorage.removeItem('recommendRestorePending'); window.Storage.remove('recommendState'); window.Session.remove('recommendRestorePending');`);
     await loadPage('recommend.html');
     const state = await evaluate(`({
         cards: document.querySelectorAll('poster-card').length,
@@ -456,6 +456,49 @@ async function testCatalog() {
 async function testDetail() {
     log('\n[detail.html]');
     await loadPage('detail.html');
+
+    // 跳转前必须等待 Store 的异步写入完成，避免快速切换影视剧时新页面读到旧播放地址
+    const navOrder = await evaluate(`(async () => {
+        const calls = [];
+        const originalFlush = window.Storage.flush;
+        const originalGoto = window.moebox.gotoPage;
+        window.Storage.flush = async () => {
+            calls.push('flush');
+            await new Promise((resolve) => setTimeout(resolve, 30));
+        };
+        window.moebox.gotoPage = () => calls.push('goto');
+        await window.utils.gotoPage('detail.html', 'play.html');
+        window.Storage.flush = originalFlush;
+        window.moebox.gotoPage = originalGoto;
+        return calls.join(',');
+    })()`);
+    check('跳转前等待本地数据落盘', navOrder === 'flush,goto', navOrder);
+
+    // 临时播放上下文走 sessionStorage，持久层不落这些 key
+    const layers = await evaluate(`(() => {
+        window.Store.setPlayingUrl('https://example.com/session-test.m3u8');
+        window.Store.setCurrentEpisodeName('会话测试集');
+        return {
+            sessionUrl: window.Session.get('playingUrl'),
+            durableUrl: window.Storage.get('playingUrl', null),
+            sessionName: window.Store.getCurrentEpisodeName(),
+            durableName: window.Storage.get('currentEpisodeName', null)
+        };
+    })()`);
+    check('播放地址写入会话层', layers.sessionUrl === 'https://example.com/session-test.m3u8', JSON.stringify(layers));
+    check('播放地址不写入持久层', layers.durableUrl === null && layers.durableName === null, JSON.stringify(layers));
+    check('当前剧集名从会话层读取', layers.sessionName === '会话测试集', JSON.stringify(layers));
+
+    await evaluate(`window.Store.setPlayingUrl('https://example.com/handoff.m3u8')`);
+    await loadPage('detail.html');
+    const handoff = await evaluate(`({
+        value: window.Store.getPlayingUrl(),
+        durable: window.Storage.get('playingUrl', null)
+    })`);
+    check('会话层数据跨页面导航保留', handoff.value === 'https://example.com/handoff.m3u8', JSON.stringify(handoff));
+    check('跨页面后仍不写入持久层', handoff.durable === null, JSON.stringify(handoff));
+    await evaluate(`window.Session.remove('playingUrl'); window.Session.remove('currentEpisodeName');`);
+
     const detail = await evaluate(`({
         title: (document.querySelector('.page-header .title') || {}).textContent || '',
         series: document.querySelectorAll('.series-container text-btn').length,
@@ -573,6 +616,31 @@ async function testSetting() {
     const retainDays = await evaluate(`window.Store.getAppSettings().logRetainDays`);
     check('可调整日志保留天数（365 → 7）', retainDays === 7, String(retainDays));
 
+    // 滚动到底部：焦点行与容器底边应保留安全间距（避免外框被裁掉）
+    await wait(600);
+    const bottomGap = await evaluate(`(() => {
+        const el = document.querySelector('.focus');
+        const target = (el && el.closest('[data-focus-scroll]')) || el;
+        const container = document.querySelector('.setting-page .page-body');
+        const r = target.getBoundingClientRect();
+        const c = container.getBoundingClientRect();
+        return { top: r.top - c.top, bottom: c.bottom - r.bottom, scrollTop: container.scrollTop };
+    })()`);
+    check('滚动到底部时焦点行保留安全间距', bottomGap.bottom >= 16, JSON.stringify(bottomGap));
+
+    // 回到第一行：顶部同样应保留安全间距
+    for (let i = 0; i < 14; i++) await dispatch('gp:up');
+    await wait(600);
+    const topGap = await evaluate(`(() => {
+        const el = document.querySelector('.focus');
+        const target = (el && el.closest('[data-focus-scroll]')) || el;
+        const container = document.querySelector('.setting-page .page-body');
+        const r = target.getBoundingClientRect();
+        const c = container.getBoundingClientRect();
+        return { top: r.top - c.top, bottom: c.bottom - r.bottom, scrollTop: container.scrollTop };
+    })()`);
+    check('滚动到顶部时焦点行保留安全间距', topGap.top >= 16, JSON.stringify(topGap));
+
     check('设置页焦点始终唯一', (await focusState()).count === 1);
     check('无控制台错误', pageErrors.length === 0, pageErrors.join(' | '));
 }
@@ -634,10 +702,27 @@ async function testStreamCache() {
     await loadPage('loading.html');
     await evaluate(`window.__cacheTest = {
         wrap: (url) => {
-            const bytes = new TextEncoder().encode(url);
-            let binary = '';
-            for (const byte of bytes) binary += String.fromCharCode(byte);
-            return '${streamCache.SCHEME}://s/' + btoa(binary).replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');
+            const parsed = new URL(url);
+            const auth = parsed.username
+                ? parsed.username + (parsed.password ? ':' + parsed.password : '') + '@'
+                : '';
+            const origin = parsed.protocol + '//' + auth + parsed.host;
+            const alphabet = 'abcdefghijklmnopqrstuvwxyz234567';
+            const bytes = new TextEncoder().encode(origin);
+            let bits = 0;
+            let value = 0;
+            let encoded = '';
+            for (const byte of bytes) {
+                value = (value << 8) | byte;
+                bits += 8;
+                while (bits >= 5) {
+                    encoded += alphabet[(value >>> (bits - 5)) & 31];
+                    bits -= 5;
+                }
+            }
+            if (bits > 0) encoded += alphabet[(value << (5 - bits)) & 31];
+            const host = (encoded.match(/.{1,48}/g) || ['']).join('.') + '.s';
+            return '${streamCache.SCHEME}://' + host + (parsed.pathname || '/') + parsed.search;
         },
         get: (url, headers) => new Promise((resolve) => {
             const xhr = new XMLHttpRequest();
@@ -690,6 +775,18 @@ async function testStreamCache() {
     await get('/seg1.ts');
     check('最旧条目已被淘汰并重新回源', counts.get('/seg1.ts') === beforeEvict + 1,
         `请求次数 ${counts.get('/seg1.ts')}`);
+
+    // 相对地址解析：播放列表里的 enc.key / 相对分片必须仍能还原
+    const wrappedPlaylist = streamCache.wrapUrl(base + '/dir/index.m3u8');
+    const relativeKey = new URL('enc.key', wrappedPlaylist).href;
+    const rootKey = new URL('/root.key', wrappedPlaylist).href;
+    check('相对地址保留 origin token',
+        relativeKey.includes('.s/dir/enc.key') && rootKey.includes('.s/root.key'),
+        `${relativeKey} | ${rootKey}`);
+    check('相对地址可还原',
+        streamCache.unwrapUrl(relativeKey) === base + '/dir/enc.key' &&
+        streamCache.unwrapUrl(rootKey) === base + '/root.key',
+        `${streamCache.unwrapUrl(relativeKey)} | ${streamCache.unwrapUrl(rootKey)}`);
 
     // 运行时设置（设置页开关 / 上限 / 清空）
     const disabled = await streamCache.updateLimits({ enabled: false });

@@ -17,6 +17,8 @@
     --icon-size: 2em;
     --padding: 0.8em;
     --gap: 0.5em;
+    /* 焦点滚动时与滚动容器边缘保留的安全距离，覆盖 outline / 阴影 */
+    --focus-scroll-margin: 2em;
 
     /* 颜色令牌 */
     --color-bg: #0d0d14;

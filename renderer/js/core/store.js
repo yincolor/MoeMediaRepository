@@ -2,8 +2,11 @@
  * store.js - 渲染进程本地状态存储
  *
  * 集中管理收藏、观看历史、播放进度、当前播放上下文、全局设置等数据。
- * 实际持久化由 core/storage.js（localforage）负责：启动时一次性加载进内存，
- * 本模块读写内存缓存并异步落盘，因此对外仍保持同步 API。
+ *
+ * 数据分两层：
+ *  - 持久数据（收藏/历史/进度/设置）→ core/storage.js（localforage，异步落盘）；
+ *  - 临时跨页数据（当前播放上下文/一次性标记/浏览位置）→ core/session.js（sessionStorage，同步）。
+ * 因此播放页传递地址不再依赖异步落盘，快速切换影视剧不会读到上一个地址。
  *
  * 历史与进度分开存储：
  *  - historyObjects：观看历史（顺序、最近剧集、剧集名称/URL）
@@ -68,17 +71,30 @@
     };
     const APP_SETTING_BOOLEANS = ['streamCacheEnabled', 'autoUpdate'];
 
+    function isSessionKey(key) {
+        return !!(global.Session && global.Session.isTransient(key));
+    }
+
     function readValue(key, fallback) {
+        if (isSessionKey(key)) return global.Session.get(key, fallback);
         return global.Storage ? global.Storage.get(key, fallback) : fallback;
     }
 
     function writeValue(key, value) {
-        if (global.Storage) global.Storage.set(key, value);
+        if (isSessionKey(key)) {
+            global.Session.set(key, value);
+        } else if (global.Storage) {
+            global.Storage.set(key, value);
+        }
         return true;
     }
 
     function removeValue(key) {
-        if (global.Storage) global.Storage.remove(key);
+        if (isSessionKey(key)) {
+            global.Session.remove(key);
+        } else if (global.Storage) {
+            global.Storage.remove(key);
+        }
     }
 
     function isPlainObject(value) {

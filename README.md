@@ -68,7 +68,8 @@
 │   │   │   ├── focus.js         #     FocusController：焦点模型 / 列表与网格移动 / 自愈
 │   │   │   ├── posters.js       #     海报卡片渲染、批量填充、下载完成更新
 │   │   │   ├── page.js          #     页面启动流程（DOM ready → 绑定 → init）
-│   │   │   ├── storage.js       #     localforage 统一持久层（同步内存 + 异步落盘）
+│   │   │   ├── storage.js       #     localforage 持久层（同步内存 + 异步落盘）
+│   │   │   ├── session.js       #     sessionStorage 临时跨页状态（同步，窗口关闭即清）
 │   │   │   └── store.js         #     状态与全局设置（收藏/历史/筛选/设置）
 │   │   ├── components/          #   icon-btn / poster-card / text-btn 组件
 │   │   ├── hls/                 #   hls.js（hls.min.js）
@@ -198,8 +199,10 @@ npm start
 反复观看同一部剧时会重复请求相同的 m3u8 与分片。播放页现在把 hls.js 发出的每个请求改写成自定义协议：
 
 ```
-moe-stream://s/<base64url(原始 URL)>
+moe-stream://<base32(origin)>.s/<原始 path><原始 query>
 ```
+
+origin（协议 + 主机 + 端口）用 base32 编码后放在 hostname，路径与查询串保持原样。这样 hls.js 解析播放列表里的相对地址（例如 AES-128 的 `enc.key`、相对分片）时，hostname 中的 origin 不会丢失，主进程仍能还原真实 URL。
 
 主进程的 `main/stream/cache.js` 统一处理这些请求：
 
@@ -252,17 +255,24 @@ MOE_STREAM_CACHE_MAX_MB=2048 npm start
   - `clampIndex` 收敛非法下标；
   - `recoverFocus` 在焦点元素被移除后自愈；
   - `validateFocus` 在每次 `set` 后收敛重复焦点；
-  - `bindGamepad` 绑定 `gp:*` 事件（含长按），处理器执行前先自愈。
+  - `bindGamepad` 绑定 `gp:*` 事件（含长按），处理器执行前先自愈；
+  - 焦点滚动统一走 `utils.scrollIntoViewWithMargin`：只滚动最近的滚动容器，并预留 `--focus-scroll-margin`（默认 2em）安全边距，避免 outline / 阴影贴边被裁切；设置页用 `data-focus-scroll` 让整行参与滚动。
 - `core/page.js`：`Page.start({ focus, handlers, posterUpdates, init })` 统一页面启动顺序。
 - `core/posters.js`：海报卡片创建、渲染、批量填充 URL；`fillPosterUrlsLater` 在下一帧再请求海报，保证卡片优先展示。
-- `core/storage.js`：`window.Storage` 统一持久层，底层为 localforage（IndexedDB）：
+- `core/storage.js`：`window.Storage` 持久层，底层为 localforage（IndexedDB）：
   - 启动时一次性把数据加载进内存，`Store` 的读取仍然同步；写入先更新内存，再按 key 串行异步落盘；
-  - 首次运行把旧版本 localStorage 数据导入 localforage 并删除旧 key，用户无感迁移；
+  - 首次运行把旧版本 localStorage 中的持久数据导入 localforage 并删除旧 key；
   - localforage 不可用时自动退回 localStorage 适配器（前缀 `moe.db:`）。
-- `core/store.js`：`window.Store` 集中管理状态与设置：收藏、观看历史、独立进度存储（`historyProgress`）、当前播放上下文、播放设置、全局设置（`appSettings`）、推荐页状态、目录筛选条件与浏览位置。
+- `core/session.js`：`window.Session` 会话层，底层为 sessionStorage：
+  - 保存跨页面传递的临时状态：`playingUrl`、`currentVid`、`currentSite`、`currentPlayIndex`、`currentEpisodeName/Url`、`playFromStart`、`recommendRestorePending`、`catalogPosition`；
+  - 读写同步，页面跳转前立即生效，不会出现 localforage 异步落盘的竞态（快速切换影视剧不会播到上一个）；
+  - 同一窗口内跨 `file://` 页面导航保留，窗口关闭自动清空；临时状态不写磁盘。
+- `core/store.js`：`window.Store` 集中管理状态与设置，并按 key 自动路由到 sessionStorage（临时）或 localforage（持久）：
+  - 持久数据：收藏、观看历史、`historyProgress`、播放设置、`appSettings`、推荐页状态、目录筛选条件；
+  - 临时数据：当前播放上下文、播放地址、一次性标记、目录浏览位置；
   - 进度按「vid + 站点 + 剧集名称/URL key」保存，不再限制每部影视的进度集数；历史保留条数由设置页控制（默认 2000）；
   - 旧版本嵌套在 `historyObjects` 里的进度会在首次读取时自动迁移到独立 key；
-  - 页面初始化前由 `utils.onReady` 统一等待 `Storage.ready()`，避免同步读到空数据。
+  - 页面初始化前由 `utils.onReady` 统一等待 `Storage.ready()`；`utils.gotoPage` 仍会 flush 持久数据，作为历史/设置写入的安全网。
 - `utils.js`：只保留纯工具（网格列数、海报路径转换、页面导航、DOM ready）。
 
 ### 页面控制器
