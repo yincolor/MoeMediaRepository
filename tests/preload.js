@@ -49,10 +49,11 @@ window.__posterRequestResolved = false;
 localStorage.setItem('currentVid', '101');
 localStorage.setItem('currentSite', 'siteA');
 localStorage.setItem('currentPlayIndex', '0');
-localStorage.removeItem('currentEpisodeName');
-localStorage.removeItem('currentEpisodeUrl');
-localStorage.removeItem('playFromStart');
-localStorage.removeItem('historyProgress');
+localStorage.setItem('currentEpisodeName', '');
+localStorage.setItem('currentEpisodeUrl', '');
+localStorage.setItem('playFromStart', '0');
+// 用空对象覆盖，导入时会清掉上一次测试残留的进度
+localStorage.setItem('historyProgress', JSON.stringify({}));
 localStorage.setItem('historyObjects', JSON.stringify({
     maxIndex: 2,
     vids: {

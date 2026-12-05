@@ -5,7 +5,22 @@
  */
 const { ipcRenderer, contextBridge } = require('electron');
 
+/**
+ * 主进程通过 additionalArguments 注入缓存协议名（始终注入）。
+ * 播放页再结合设置页的「启用缓存」开关，决定是否把 hls.js 请求改写到该协议。
+ */
+const STREAM_CACHE_ARG_PREFIX = '--moe-stream-cache=';
+const streamCacheArgument = process.argv.find((arg) => arg.startsWith(STREAM_CACHE_ARG_PREFIX));
+const streamCacheScheme = streamCacheArgument
+    ? streamCacheArgument.slice(STREAM_CACHE_ARG_PREFIX.length)
+    : null;
+
 contextBridge.exposeInMainWorld('moebox', {
+    /**
+     * 流媒体缓存协议名（如 moe-stream）；为 null 时播放页直接请求源站
+     */
+    streamCacheScheme,
+
     /**
      * 退出应用
      */
@@ -99,6 +114,39 @@ contextBridge.exposeInMainWorld('moebox', {
      */
     getRecommendCandidates: async (limit = 500) => {
         return await ipcRenderer.invoke('get-recommend-candidates', limit);
+    },
+
+    /**
+     * 把渲染进程（localforage）中的权威设置推送给主进程
+     * @param {object} settings - 全局设置对象
+     * @returns {Promise<{settings: object, cache: object}>}
+     */
+    applyAppSettings: async (settings) => {
+        return await ipcRenderer.invoke('apply-app-settings', settings);
+    },
+
+    /**
+     * 获取流媒体缓存统计
+     * @returns {Promise<{enabled: boolean, usedBytes: number, maxBytes: number, entryCount: number}>}
+     */
+    getStreamCacheStats: async () => {
+        return await ipcRenderer.invoke('get-stream-cache-stats');
+    },
+
+    /**
+     * 清空流媒体缓存
+     * @returns {Promise<object>} 最新缓存统计
+     */
+    clearStreamCache: async () => {
+        return await ipcRenderer.invoke('clear-stream-cache');
+    },
+
+    /**
+     * 立即检查更新（取消排期并启动更新线程）
+     * @returns {Promise<{started: boolean, reason?: string}>}
+     */
+    checkUpdateNow: async () => {
+        return await ipcRenderer.invoke('check-update-now');
     },
 
     /**

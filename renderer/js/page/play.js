@@ -108,7 +108,13 @@
     let resumeTime = null;
     let resumeApplied = false;
 
-    let playbackSettings = window.Store.getPlaybackSettings();
+    let playbackSettings = {
+        volume: 1,
+        playbackRate: 1,
+        autoNext: true,
+        completedRatio: 0.98,
+        seekStep: 5
+    };
     let menuOpen = false;
     let episodePanelOpen = false;
     let menuFocusIndex = 0;
@@ -310,7 +316,7 @@
         lastProgressSaveTime = saveTime;
     }
 
-    /** timeupdate 中按固定间隔节流保存，避免频繁写 localStorage */
+    /** timeupdate 中按固定间隔节流保存，避免频繁写盘 */
     function maybeSaveProgress() {
         const video = ui.video();
         if (!video || !Number.isFinite(video.currentTime)) return;
@@ -687,7 +693,7 @@
         saveProgress(false);
         isSwitchingEpisode = true;
 
-        localStorage.setItem('playingM3U8Url', item.url);
+        window.Store.setPlayingUrl(item.url);
         window.Store.setCurrentPlayIndex(index);
         window.Store.setCurrentEpisodeName(item.name);
         window.Store.setCurrentEpisodeUrl(item.url);
@@ -842,11 +848,11 @@
         });
         window.addEventListener(GP.LEFT, () => {
             if (handleOverlayKey('left')) return;
-            seekBy(-5);
+            seekBy(-(playbackSettings.seekStep || 5));
         });
         window.addEventListener(GP.RIGHT, () => {
             if (handleOverlayKey('right')) return;
-            seekBy(5);
+            seekBy(playbackSettings.seekStep || 5);
         });
         window.addEventListener(GP.LEFT_LONG, () => {
             if (handleOverlayKey('left')) return;
@@ -953,8 +959,49 @@
         hls = null;
     }
 
+    /**
+     * 流媒体缓存协议名；主进程启用缓存时由 preload 注入，否则为 null。
+     * 使用缓存后，hls.js 请求的 m3u8 / 分片先到主进程，命中磁盘缓存就不再走网络。
+     */
+    function streamCacheScheme() {
+        const scheme = window.moebox && window.moebox.streamCacheScheme;
+        if (typeof scheme !== 'string' || !scheme) return null;
+        // 设置页关闭缓存后仍可走协议代理，但不再落盘；此处直接不启用缓存改写
+        const appSettings = window.Store.getAppSettings();
+        return appSettings.streamCacheEnabled ? scheme : null;
+    }
+
+    /**
+     * 把原始流媒体 URL 包装成缓存协议 URL（base64url，避免查询串里的特殊字符被 URL 规范化）
+     * @param {string} url
+     * @returns {string}
+     */
+    function toStreamCacheUrl(scheme, url) {
+        if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) return url;
+        const bytes = new TextEncoder().encode(url);
+        let binary = '';
+        for (const byte of bytes) binary += String.fromCharCode(byte);
+        const token = btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+        return `${scheme}://s/${token}`;
+    }
+
+    /**
+     * hls.js 的 xhrSetup：在 open 之前把 URL 换成缓存协议地址。
+     * hls.js 的 openAndSendXhr 只在 readyState 为 0 时才 open，因此这里提前 open 即可生效。
+     * hls.js 仍按原始 URL 解析相对路径，所以 master / media 播放列表的相对分片地址不会被破坏。
+     */
+    function createStreamCacheXhrSetup(scheme) {
+        return (xhr, url) => {
+            const cacheUrl = toStreamCacheUrl(scheme, url);
+            if (cacheUrl !== url) {
+                xhr.open('GET', cacheUrl, true);
+            }
+        };
+    }
+
     function playWithHlsJs(video, m3u8Url, HlsLib) {
-        hls = new HlsLib();
+        const scheme = streamCacheScheme();
+        hls = new HlsLib(scheme ? { xhrSetup: createStreamCacheXhrSetup(scheme) } : {});
         hls.loadSource(m3u8Url);
         hls.attachMedia(video);
 
@@ -990,7 +1037,7 @@
         const video = ui.video();
         if (!video) return;
 
-        const m3u8Url = (localStorage.getItem('playingM3U8Url') || '').trim();
+        const m3u8Url = (window.Store.getPlayingUrl() || '').trim();
         if (!m3u8Url) {
             console.error('[play.js] 没有找到有效的 m3u8 参数，无法播放');
             return;

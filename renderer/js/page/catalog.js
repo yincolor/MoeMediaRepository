@@ -18,16 +18,17 @@
 (function () {
     'use strict';
 
-    const PAGE_SIZE = 30;
+    const DEFAULT_PAGE_SIZE = 30;
+    /** 当前每页数量，由全局设置决定 */
+    let PAGE_SIZE = DEFAULT_PAGE_SIZE;
     /** 恢复位置时最多补加载的页数，避免一次查询过大 */
     const MAX_RESTORE_PAGES = 20;
 
     let lastPosterFocus = null;
     // 返回目录页时沿用上次确认的筛选条件
-    let currentFilter = window.Store.getCatalogFilter();
+    let currentFilter = null;
     // 仅在「目录 → 详情 → 返回」时恢复一次浏览位置
-    let restorePosition = window.Store.getCatalogPosition();
-    window.Store.clearCatalogPosition();
+    let restorePosition = null;
     let currentPage = 1;
     let isLoading = false;
     let hasMore = true;
@@ -244,6 +245,10 @@
             back: handleBack
         },
         init: async () => {
+            PAGE_SIZE = window.Store.getAppSettings().catalogPageSize;
+            currentFilter = window.Store.getCatalogFilter();
+            restorePosition = window.Store.getCatalogPosition();
+            window.Store.clearCatalogPosition();
             menu.init();
             await updateCardViewWhenFilterChanged(
                 currentFilter || menu.getDefaultFilter(),

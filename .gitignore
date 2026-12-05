@@ -1,6 +1,9 @@
 # big file
 media.db.xz
 
+# tmp
+tmp/
+
 # Logs
 logs
 *.log

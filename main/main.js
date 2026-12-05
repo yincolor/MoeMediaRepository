@@ -4,7 +4,7 @@
  * 职责：应用生命周期与窗口创建。初始化逻辑见 init.js，IPC 绑定见 ipc.js。
  *
  * 启动流程：
- *   1. 创建窗口并立即加载 loading.html（显示缓冲动画，用户不必等待解压）；
+ *   1. 注册流媒体缓存协议，创建窗口并立即加载 loading.html（显示缓冲动画，用户不必等待解压）；
  *   2. 并行准备数据库（首次运行解压 media.db.xz）；
  *   3. 数据库就绪后加载 home.html；失败则在 loading 页显示错误信息。
  */
@@ -13,15 +13,23 @@ const path = require('node:path');
 const log = require('./core/log.js');
 const config = require('./config.js');
 const init = require('./init.js');
+const settings = require('./settings.js');
 const { registerIpcHandlers } = require('./ipc.js');
+const streamCache = require('./stream/cache.js');
 
 app.setName(config.APP_NAME);
+
+// 自定义协议必须在 app ready 之前注册（播放页通过它把 hls.js 请求交给主进程缓存）
+streamCache.registerPrivilegedScheme();
 
 let mainWindow = null;
 let isQuitCleanupDone = false;
 
 /**
  * 创建主窗口
+ *
+ * 缓存协议名始终注入：主进程始终安装 moe-stream 处理器，
+ * 渲染进程根据 Store 中的 streamCacheEnabled 决定是否把请求改写到该协议。
  */
 function createWindow() {
     return new BrowserWindow({
@@ -34,7 +42,8 @@ function createWindow() {
         icon: path.join(__dirname, './icon.png'),
         webPreferences: {
             preload: path.join(__dirname, '../preload/preload.js'),
-            devTools: true
+            devTools: true,
+            additionalArguments: [`--moe-stream-cache=${config.STREAM_CACHE_SCHEME}`]
         }
     });
 }
@@ -68,7 +77,20 @@ async function main() {
             });
     });
 
-    init.initializeEnvironment();
+    // 启动快照：渲染进程加载后会通过 IPC 推送 localforage 中的权威设置并校正
+    const appSettings = settings.load(init.userDataPath());
+    init.initializeEnvironment(appSettings.logRetainDays);
+    init.configureUpdateSettings(appSettings);
+
+    // 流媒体缓存：先用快照初始化；失败时自动降级为直连
+    try {
+        await streamCache.init(settings.cacheOptions(
+            appSettings,
+            config.streamCacheDir(init.userCacheDir())
+        ));
+    } catch (error) {
+        log.error('cache', `流媒体缓存启动失败，本次运行不缓存：${error.message}`);
+    }
 
     log.info('app', '创建主窗口');
     mainWindow = createWindow();

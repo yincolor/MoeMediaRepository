@@ -77,7 +77,7 @@ window.utils.formatRelativeTime = function (timestamp) {
     return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 };
 
-/* ======================== 收藏管理（localStorage） ======================== */
+/* ======================== 收藏管理（localforage） ======================== */
 
 /* ======================== 海报本地文件路径 ======================== */
 
@@ -143,16 +143,37 @@ window.utils.exitApp = function () {
     window.moebox.quit();
 };
 
-/* ======================== 观看历史管理（localStorage） ======================== */
+/* ======================== 观看历史管理（localforage） ======================== */
 
 /**
- * 页面脚本统一入口：DOM 就绪后执行（每个页面调用一次）
+ * 页面脚本统一入口：DOM 就绪且本地存储加载完成后执行（每个页面调用一次）。
+ * 先等待 Storage 把 localforage 数据灌入内存，页面控制器才能同步读取 Store。
  * @param {() => void} callback
  */
 window.utils.onReady = function (callback) {
+    const run = () => {
+        const store = window.Store;
+        const storage = window.Storage;
+        // 优先 Store.ready()：它在等待 Storage 加载后还会把全局设置同步给主进程
+        const readyTask = (store && typeof store.ready === 'function')
+            ? store.ready()
+            : (storage && typeof storage.ready === 'function' ? storage.ready() : null);
+        if (!readyTask) {
+            callback();
+            return;
+        }
+        Promise.resolve(readyTask).then(
+            () => callback(),
+            (error) => {
+                console.error('[utils.onReady] 本地存储初始化失败，继续以内存状态启动:', error);
+                callback();
+            }
+        );
+    };
+
     if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', callback, { once: true });
+        document.addEventListener('DOMContentLoaded', run, { once: true });
     } else {
-        callback();
+        run();
     }
 };

@@ -1,8 +1,9 @@
 /**
  * store.js - 渲染进程本地状态存储
  *
- * 集中管理收藏、观看历史、播放进度、当前播放上下文等 localStorage 数据，
- * 页面只通过 window.Store 访问，不再各自拼 key / JSON.parse。
+ * 集中管理收藏、观看历史、播放进度、当前播放上下文、全局设置等数据。
+ * 实际持久化由 core/storage.js（localforage）负责：启动时一次性加载进内存，
+ * 本模块读写内存缓存并异步落盘，因此对外仍保持同步 API。
  *
  * 历史与进度分开存储：
  *  - historyObjects：观看历史（顺序、最近剧集、剧集名称/URL）
@@ -21,59 +22,127 @@
         currentPlayIndex: 'currentPlayIndex',
         currentEpisodeName: 'currentEpisodeName',
         currentEpisodeUrl: 'currentEpisodeUrl',
+        playingUrl: 'playingUrl',
         playFromStart: 'playFromStart',
         playbackSettings: 'playbackSettings',
+        appSettings: 'appSettings',
         recommendState: 'recommendState',
         recommendRestorePending: 'recommendRestorePending',
         catalogFilter: 'catalogFilter',
         catalogPosition: 'catalogPosition'
     };
 
-    /** 每部影视最多保留的剧集进度数量，防止 localStorage 无限增长 */
-    const MAX_PROGRESS_PER_VID = 100;
-    /** 观看历史最大条数，超出后淘汰最久未看的记录 */
-    const MAX_HISTORY_ENTRIES = 2000;
+    /** 观看历史默认保留条数（可在设置页调整） */
+    const DEFAULT_HISTORY_ENTRIES = 2000;
 
     const DEFAULT_PLAYBACK_SETTINGS = {
         volume: 1,
         playbackRate: 1,
         autoNext: true,
-        completedRatio: 0.98
+        completedRatio: 0.98,
+        seekStep: 5
     };
+    const PLAY_RATES = [0.5, 0.75, 1, 1.25, 1.5, 2];
+    const SEEK_STEPS = [5, 10, 15, 30];
 
-    function readJson(key, fallback) {
-        try {
-            const raw = localStorage.getItem(key);
-            return raw ? JSON.parse(raw) : fallback;
-        } catch (error) {
-            console.warn(`[Store] 读取 ${key} 失败，使用默认值`, error);
-            return fallback;
-        }
+    /** 全局设置默认值与允许取值（设置页与 Store 共用，保证落盘数据合法） */
+    const DEFAULT_APP_SETTINGS = {
+        streamCacheEnabled: true,
+        streamCacheMaxMB: 4096,          // 0 = 无限
+        streamCachePlaylistTtlDays: 7,  // 0 = 永久
+        autoUpdate: true,
+        updateHours: 24,
+        updateMaxRetries: 10,
+        historyMaxEntries: DEFAULT_HISTORY_ENTRIES,
+        catalogPageSize: 30,
+        logRetainDays: 365
+    };
+    const APP_SETTING_CHOICES = {
+        streamCacheMaxMB: [1024, 2048, 4096, 8192, 16384, 32768, 65536, 0],
+        streamCachePlaylistTtlDays: [1, 7, 30, 0],
+        updateHours: [6, 12, 24],
+        updateMaxRetries: [3, 5, 10],
+        historyMaxEntries: [500, 1000, 2000, 5000],
+        catalogPageSize: [20, 30, 50, 100],
+        logRetainDays: [7, 30, 90, 180, 365]
+    };
+    const APP_SETTING_BOOLEANS = ['streamCacheEnabled', 'autoUpdate'];
+
+    function readValue(key, fallback) {
+        return global.Storage ? global.Storage.get(key, fallback) : fallback;
     }
 
-    function writeJson(key, value) {
-        try {
-            localStorage.setItem(key, JSON.stringify(value));
-            return true;
-        } catch (error) {
-            console.warn(`[Store] 写入 ${key} 失败`, error);
-            return false;
-        }
+    function writeValue(key, value) {
+        if (global.Storage) global.Storage.set(key, value);
+        return true;
+    }
+
+    function removeValue(key) {
+        if (global.Storage) global.Storage.remove(key);
     }
 
     function isPlainObject(value) {
         return !!value && typeof value === 'object' && !Array.isArray(value);
     }
 
+    /** 归一化全局设置：非法值回落到默认值 */
+    function normalizeAppSettings(raw) {
+        const source = isPlainObject(raw) ? raw : {};
+        const settings = {};
+        for (const key of Object.keys(DEFAULT_APP_SETTINGS)) {
+            const fallback = DEFAULT_APP_SETTINGS[key];
+            if (APP_SETTING_BOOLEANS.includes(key)) {
+                settings[key] = typeof source[key] === 'boolean' ? source[key] : fallback;
+                continue;
+            }
+            const value = Number(source[key]);
+            settings[key] = APP_SETTING_CHOICES[key].includes(value) ? value : fallback;
+        }
+        return settings;
+    }
+
+    function getAppSettings() {
+        return normalizeAppSettings(readValue(KEYS.appSettings, null));
+    }
+
+    function setAppSettings(partial) {
+        const next = normalizeAppSettings({
+            ...getAppSettings(),
+            ...(isPlainObject(partial) ? partial : {})
+        });
+        writeValue(KEYS.appSettings, next);
+        return next;
+    }
+
+    let settingsSyncStarted = false;
+
+    /** 把渲染进程持有的全局设置推送给主进程（缓存/更新/日志由主进程执行） */
+    function syncAppSettingsToMain() {
+        const box = global.moebox;
+        if (settingsSyncStarted || !box || typeof box.applyAppSettings !== 'function') return;
+        settingsSyncStarted = true;
+        Promise.resolve(box.applyAppSettings(getAppSettings())).catch((error) => {
+            console.warn('[Store] 推送全局设置到主进程失败:', error);
+        });
+    }
+
+    /** 页面初始化前必须等待存储加载完成（utils.onReady 已统一等待） */
+    function ready() {
+        const base = global.Storage ? global.Storage.ready() : Promise.resolve();
+        return base.then(() => {
+            syncAppSettingsToMain();
+        });
+    }
+
     /* ======================== 收藏 ======================== */
 
     function getFavoriteVids() {
-        const vids = readJson(KEYS.favoriteVids, []);
+        const vids = readValue(KEYS.favoriteVids, []);
         return Array.isArray(vids) ? vids : [];
     }
 
     function setFavoriteVids(vids) {
-        writeJson(KEYS.favoriteVids, [...new Set(Array.isArray(vids) ? vids : [])]);
+        writeValue(KEYS.favoriteVids, [...new Set(Array.isArray(vids) ? vids : [])]);
     }
 
     function addFavoriteVid(vid) {
@@ -106,7 +175,7 @@
     }
 
     function readHistoryObjectsRaw() {
-        const historyObjects = readJson(KEYS.historyObjects, { maxIndex: 0, vids: {} });
+        const historyObjects = readValue(KEYS.historyObjects, { maxIndex: 0, vids: {} });
         if (!isPlainObject(historyObjects)) {
             return { maxIndex: 0, vids: {} };
         }
@@ -117,13 +186,13 @@
     }
 
     function readHistoryProgressRaw() {
-        const progress = readJson(KEYS.historyProgress, {});
+        const progress = readValue(KEYS.historyProgress, {});
         return isPlainObject(progress) ? progress : {};
     }
 
     /**
      * 归一化 maxIndex：非法或小于现有最大 index 时，按现有记录重新推导。
-     * 避免 localStorage 被改坏后新增历史与原记录下标冲突。
+     * 避免本地数据被改坏后新增历史与原记录下标冲突。
      */
     function normalizeMaxIndex(historyObjects) {
         let derived = 0;
@@ -177,8 +246,8 @@
         });
 
         normalizeMaxIndex(historyObjects);
-        if (progressChanged) writeJson(KEYS.historyProgress, progressStore);
-        if (historyChanged) writeJson(KEYS.historyObjects, historyObjects);
+        if (progressChanged) writeValue(KEYS.historyProgress, progressStore);
+        if (historyChanged) writeValue(KEYS.historyObjects, historyObjects);
 
         return { historyObjects, progressStore };
     }
@@ -195,64 +264,38 @@
         if (!isPlainObject(historyObjects)) return;
         historyObjects.vids = isPlainObject(historyObjects.vids) ? historyObjects.vids : {};
         normalizeMaxIndex(historyObjects);
-        writeJson(KEYS.historyObjects, historyObjects);
+        writeValue(KEYS.historyObjects, historyObjects);
     }
 
     function setHistoryProgressStore(progressStore) {
         if (!isPlainObject(progressStore)) return;
-        writeJson(KEYS.historyProgress, progressStore);
+        writeValue(KEYS.historyProgress, progressStore);
     }
 
-    /** 删除超出上限的最旧历史记录（同时清理对应进度） */
+    /** 立即按当前设置裁剪历史（设置页调小保留条数时调用） */
+    function enforceHistoryLimit() {
+        const { historyObjects, progressStore } = readState();
+        if (!pruneHistoryEntries(historyObjects, progressStore)) return false;
+        setHistoryObjects(historyObjects);
+        setHistoryProgressStore(progressStore);
+        return true;
+    }
+
+    /** 删除超出上限的最旧历史记录（同时清理对应进度），上限由设置页控制 */
     function pruneHistoryEntries(historyObjects, progressStore) {
+        const limit = getAppSettings().historyMaxEntries;
         const entries = Object.entries(historyObjects.vids)
             .filter(([, item]) => isPlainObject(item))
             .map(([vid, item]) => ({ vid, index: Number(item.index) || 0 }))
             .sort((a, b) => b.index - a.index);
 
-        if (entries.length <= MAX_HISTORY_ENTRIES) return false;
+        if (entries.length <= limit) return false;
 
-        entries.slice(MAX_HISTORY_ENTRIES).forEach(({ vid }) => {
+        entries.slice(limit).forEach(({ vid }) => {
             delete historyObjects.vids[vid];
             delete progressStore[vid];
         });
-        console.warn(`[Store] 观看历史超过 ${MAX_HISTORY_ENTRIES} 条，已清理最旧记录`);
-        return true;
-    }
-
-    /** 每部影视的进度按 updatedAt 保留最近 MAX_PROGRESS_PER_VID 集 */
-    function pruneProgressForVid(progressStore, vid, limit = MAX_PROGRESS_PER_VID) {
-        const byVid = progressStore[vid];
-        if (!isPlainObject(byVid)) return false;
-
-        const entries = [];
-        Object.keys(byVid).forEach((site) => {
-            if (!isPlainObject(byVid[site])) {
-                delete byVid[site];
-                return;
-            }
-            Object.keys(byVid[site]).forEach((key) => {
-                const item = byVid[site][key];
-                if (!isPlainObject(item)) {
-                    delete byVid[site][key];
-                    return;
-                }
-                entries.push({
-                    site,
-                    key,
-                    updatedAt: Number(item.updatedAt) || 0
-                });
-            });
-        });
-
-        if (entries.length <= limit) return false;
-        entries
-            .sort((a, b) => b.updatedAt - a.updatedAt)
-            .slice(limit)
-            .forEach(({ site, key }) => {
-                delete byVid[site][key];
-                if (Object.keys(byVid[site]).length === 0) delete byVid[site];
-            });
+        console.warn(`[Store] 观看历史超过 ${limit} 条，已清理最旧记录`);
         return true;
     }
 
@@ -292,7 +335,7 @@
 
     /**
      * 创建一份「当前 vid + 站点」的进度解析器。
-     * 只读取一次 localStorage，适合详情页/播放页一次渲染大量剧集时逐集查询。
+     * 只读取一次内存存储，适合详情页/播放页一次渲染大量剧集时逐集查询。
      * @param {string|number} vid
      * @param {string} site
      * @returns {(playIndex: string|number, episodeName?: string, episodeUrl?: string) => object|null}
@@ -447,17 +490,9 @@
             if (sameEpisode) delete bySite[legacyKey];
         }
 
-        pruneProgressForVid(progressStore, vidKey);
-
-        if (setHistoryProgressStoreSafe(progressStore)) return true;
-
-        // 极端情况下 localStorage 已满：进一步压缩该影视的进度后重试
-        pruneProgressForVid(progressStore, vidKey, 20);
-        return setHistoryProgressStoreSafe(progressStore);
-    }
-
-    function setHistoryProgressStoreSafe(progressStore) {
-        return writeJson(KEYS.historyProgress, progressStore);
+        // 进度不再做「每部影视最多 N 集」限制，完整保留用户看过的每一集
+        writeValue(KEYS.historyProgress, progressStore);
+        return true;
     }
 
     /** 清除某一集的进度（用于「从头播放」） */
@@ -508,8 +543,8 @@
     }
 
     function clearHistoryObjects() {
-        localStorage.removeItem(KEYS.historyObjects);
-        localStorage.removeItem(KEYS.historyProgress);
+        removeValue(KEYS.historyObjects);
+        removeValue(KEYS.historyProgress);
     }
 
     function getHistoryObjectsList() {
@@ -553,7 +588,7 @@
 
     /** 已确认的目录筛选条件；未保存或数据非法时返回 null */
     function getCatalogFilter() {
-        const filter = readJson(KEYS.catalogFilter, null);
+        const filter = readValue(KEYS.catalogFilter, null);
         if (!isPlainObject(filter)) {
             return null;
         }
@@ -564,16 +599,16 @@
         if (!isPlainObject(filter)) {
             return;
         }
-        writeJson(KEYS.catalogFilter, filter);
+        writeValue(KEYS.catalogFilter, filter);
     }
 
     function clearCatalogFilter() {
-        localStorage.removeItem(KEYS.catalogFilter);
+        removeValue(KEYS.catalogFilter);
     }
 
     /** 目录页浏览位置：{ vid, page }，用于从详情页返回时恢复焦点 */
     function getCatalogPosition() {
-        const position = readJson(KEYS.catalogPosition, null);
+        const position = readValue(KEYS.catalogPosition, null);
         if (!isPlainObject(position)) return null;
         const page = Number(position.page);
         if (!position.vid || !Number.isFinite(page) || page < 1) return null;
@@ -583,93 +618,107 @@
     function setCatalogPosition(position) {
         if (!position || !position.vid) return;
         const page = Math.max(1, Math.floor(Number(position.page) || 1));
-        writeJson(KEYS.catalogPosition, { vid: String(position.vid), page });
+        writeValue(KEYS.catalogPosition, { vid: String(position.vid), page });
     }
 
     function clearCatalogPosition() {
-        localStorage.removeItem(KEYS.catalogPosition);
+        removeValue(KEYS.catalogPosition);
     }
 
     /* ======================== 当前播放上下文 ======================== */
 
     function getCurrentVid() {
-        return localStorage.getItem(KEYS.currentVid);
+        return readValue(KEYS.currentVid, null);
     }
 
     function setCurrentVid(vid) {
-        localStorage.setItem(KEYS.currentVid, vid);
+        writeValue(KEYS.currentVid, String(vid));
     }
 
     function getCurrentSite() {
-        return localStorage.getItem(KEYS.currentSite);
+        return readValue(KEYS.currentSite, null);
     }
 
     function setCurrentSite(site) {
         if (site === undefined || site === null || site === '') {
-            localStorage.removeItem(KEYS.currentSite);
+            removeValue(KEYS.currentSite);
             return;
         }
-        localStorage.setItem(KEYS.currentSite, site);
+        writeValue(KEYS.currentSite, String(site));
     }
 
     function getCurrentPlayIndex() {
-        return localStorage.getItem(KEYS.currentPlayIndex);
+        return readValue(KEYS.currentPlayIndex, null);
     }
 
     function setCurrentPlayIndex(index) {
         if (index === undefined || index === null || index === '') {
-            localStorage.removeItem(KEYS.currentPlayIndex);
+            removeValue(KEYS.currentPlayIndex);
             return;
         }
-        localStorage.setItem(KEYS.currentPlayIndex, index);
+        writeValue(KEYS.currentPlayIndex, String(index));
     }
 
     function getCurrentEpisodeName() {
-        return localStorage.getItem(KEYS.currentEpisodeName) || '';
+        return readValue(KEYS.currentEpisodeName, '') || '';
     }
 
     function setCurrentEpisodeName(name) {
         if (!name) {
-            localStorage.removeItem(KEYS.currentEpisodeName);
+            removeValue(KEYS.currentEpisodeName);
             return;
         }
-        localStorage.setItem(KEYS.currentEpisodeName, name);
+        writeValue(KEYS.currentEpisodeName, String(name));
     }
 
     function getCurrentEpisodeUrl() {
-        return localStorage.getItem(KEYS.currentEpisodeUrl) || '';
+        return readValue(KEYS.currentEpisodeUrl, '') || '';
     }
 
     function setCurrentEpisodeUrl(url) {
         if (!url) {
-            localStorage.removeItem(KEYS.currentEpisodeUrl);
+            removeValue(KEYS.currentEpisodeUrl);
             return;
         }
-        localStorage.setItem(KEYS.currentEpisodeUrl, url);
+        writeValue(KEYS.currentEpisodeUrl, String(url));
+    }
+
+    /** 详情页 → 播放页传递的当前 m3u8 地址（不参与历史迁移） */
+    function getPlayingUrl() {
+        return readValue(KEYS.playingUrl, '') || '';
+    }
+
+    function setPlayingUrl(url) {
+        if (!url) {
+            removeValue(KEYS.playingUrl);
+            return;
+        }
+        writeValue(KEYS.playingUrl, String(url));
     }
 
     /** 一次性标记：本次进入播放页是否强制从头播放 */
     function setPlayFromStart(flag) {
         if (flag) {
-            localStorage.setItem(KEYS.playFromStart, '1');
+            writeValue(KEYS.playFromStart, true);
         } else {
-            localStorage.removeItem(KEYS.playFromStart);
+            removeValue(KEYS.playFromStart);
         }
     }
 
     function consumePlayFromStart() {
-        const flag = localStorage.getItem(KEYS.playFromStart) === '1';
-        localStorage.removeItem(KEYS.playFromStart);
-        return flag;
+        const flag = readValue(KEYS.playFromStart, false);
+        removeValue(KEYS.playFromStart);
+        return flag === true || flag === '1';
     }
 
     /* ======================== 播放设置 ======================== */
 
     function getPlaybackSettings() {
-        const raw = readJson(KEYS.playbackSettings, {});
+        const raw = readValue(KEYS.playbackSettings, {});
         const volume = Number(raw && raw.volume);
         const rate = Number(raw && raw.playbackRate);
         const ratio = Number(raw && raw.completedRatio);
+        const seekStep = Number(raw && raw.seekStep);
         return {
             volume: Number.isFinite(volume) ? Math.min(1, Math.max(0, volume)) : DEFAULT_PLAYBACK_SETTINGS.volume,
             playbackRate: Number.isFinite(rate) && rate >= 0.25 && rate <= 4
@@ -680,7 +729,8 @@
                 : DEFAULT_PLAYBACK_SETTINGS.autoNext,
             completedRatio: Number.isFinite(ratio) && ratio >= 0.5 && ratio <= 1
                 ? ratio
-                : DEFAULT_PLAYBACK_SETTINGS.completedRatio
+                : DEFAULT_PLAYBACK_SETTINGS.completedRatio,
+            seekStep: SEEK_STEPS.includes(seekStep) ? seekStep : DEFAULT_PLAYBACK_SETTINGS.seekStep
         };
     }
 
@@ -692,7 +742,8 @@
         const volume = Number(next.volume);
         const rate = Number(next.playbackRate);
         const ratio = Number(next.completedRatio);
-        writeJson(KEYS.playbackSettings, {
+        const seekStep = Number(next.seekStep);
+        writeValue(KEYS.playbackSettings, {
             volume: Number.isFinite(volume) ? Math.min(1, Math.max(0, volume)) : DEFAULT_PLAYBACK_SETTINGS.volume,
             playbackRate: Number.isFinite(rate) && rate >= 0.25 && rate <= 4
                 ? rate
@@ -700,14 +751,15 @@
             autoNext: Boolean(next.autoNext),
             completedRatio: Number.isFinite(ratio) && ratio >= 0.5 && ratio <= 1
                 ? ratio
-                : DEFAULT_PLAYBACK_SETTINGS.completedRatio
+                : DEFAULT_PLAYBACK_SETTINGS.completedRatio,
+            seekStep: SEEK_STEPS.includes(seekStep) ? seekStep : DEFAULT_PLAYBACK_SETTINGS.seekStep
         });
     }
 
     /* ======================== 推荐页状态 ======================== */
 
     function getRecommendState() {
-        const state = readJson(KEYS.recommendState, null);
+        const state = readValue(KEYS.recommendState, null);
         if (!isPlainObject(state) || !Array.isArray(state.vids)) return null;
         return {
             vids: state.vids,
@@ -720,7 +772,7 @@
 
     function setRecommendState(state) {
         if (!isPlainObject(state) || !Array.isArray(state.vids)) return;
-        writeJson(KEYS.recommendState, {
+        writeValue(KEYS.recommendState, {
             vids: state.vids,
             reasons: Array.isArray(state.reasons) ? state.reasons.filter(Boolean) : [],
             fallback: Boolean(state.fallback),
@@ -731,20 +783,24 @@
 
     function setRecommendRestorePending(flag) {
         if (flag) {
-            localStorage.setItem(KEYS.recommendRestorePending, '1');
+            writeValue(KEYS.recommendRestorePending, true);
         } else {
-            localStorage.removeItem(KEYS.recommendRestorePending);
+            removeValue(KEYS.recommendRestorePending);
         }
     }
 
     function consumeRecommendRestorePending() {
-        const pending = localStorage.getItem(KEYS.recommendRestorePending) === '1';
-        localStorage.removeItem(KEYS.recommendRestorePending);
-        return pending;
+        const pending = readValue(KEYS.recommendRestorePending, false);
+        removeValue(KEYS.recommendRestorePending);
+        return pending === true || pending === '1';
     }
 
     global.Store = {
         KEYS,
+        ready,
+        getAppSettings,
+        setAppSettings,
+        syncAppSettingsToMain,
         getFavoriteVids,
         setFavoriteVids,
         addFavoriteVid,
@@ -761,6 +817,7 @@
         getHistoryObjectsList,
         removeHistoryObjects,
         clearHistoryObjects,
+        enforceHistoryLimit,
         getCurrentVid,
         setCurrentVid,
         getCurrentSite,
@@ -771,6 +828,8 @@
         setCurrentEpisodeName,
         getCurrentEpisodeUrl,
         setCurrentEpisodeUrl,
+        getPlayingUrl,
+        setPlayingUrl,
         setPlayFromStart,
         consumePlayFromStart,
         getPlaybackSettings,

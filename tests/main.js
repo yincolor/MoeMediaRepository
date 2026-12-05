@@ -11,10 +11,21 @@
  */
 const { app, BrowserWindow } = require('electron');
 const path = require('node:path');
+const fs = require('node:fs');
+const os = require('node:os');
+const http = require('node:http');
+const streamCache = require('../main/stream/cache.js');
 
 app.disableHardwareAcceleration();
 
-const PAGES = ['home.html', 'history.html', 'update.html', 'recommend.html', 'catalog.html', 'detail.html', 'play.html'];
+// 每次测试使用全新 profile：避免 localforage(IndexedDB) 与 localStorage 跨测试残留
+const TEST_PROFILE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'moe-test-profile-'));
+app.setPath('userData', TEST_PROFILE_DIR);
+
+// 流媒体缓存协议需在任何窗口创建前注册（与 main.js 一致）
+streamCache.registerPrivilegedScheme();
+
+const PAGES = ['home.html', 'history.html', 'update.html', 'recommend.html', 'catalog.html', 'detail.html', 'play.html', 'setting.html'];
 const ALLOWED_ERROR = /m3u8|networkError|manifest|hls|ERR_|net::/i;
 
 let win = null;
@@ -280,7 +291,7 @@ async function testHistory() {
             vid: 999, site: 'siteA', playIndex: 88, episodeName: '稳定集',
             episodeUrl: 'https://example.com/stable.m3u8'
         });
-        return { time: p && p.time, separateKey: !!localStorage.getItem('historyProgress') };
+        return { time: p && p.time, separateKey: !!window.Storage.has('historyProgress') };
     })()`);
     check('进度按剧集名称稳定命中', stableProgress.time === 20, JSON.stringify(stableProgress));
     check('进度已拆分存储', stableProgress.separateKey === true, JSON.stringify(stableProgress));
@@ -316,7 +327,7 @@ async function testUpdate() {
 
 async function testRecommend() {
     log('\n[recommend.html]');
-    await evaluate(`localStorage.removeItem('recommendState'); localStorage.removeItem('recommendRestorePending');`);
+    await evaluate(`localStorage.removeItem('recommendState'); localStorage.removeItem('recommendRestorePending'); window.Storage.remove('recommendState'); window.Storage.remove('recommendRestorePending');`);
     await loadPage('recommend.html');
     const state = await evaluate(`({
         cards: document.querySelectorAll('poster-card').length,
@@ -467,7 +478,7 @@ async function testDetail() {
 
 async function testPlay() {
     log('\n[play.html]');
-    await evaluate(`localStorage.removeItem('playbackSettings')`);
+    await evaluate(`localStorage.removeItem('playbackSettings'); window.Storage.remove('playbackSettings');`);
     await loadPage('play.html');
     const hasVideo = await evaluate(`!!document.querySelector('video')`);
     check('渲染 video 元素', hasVideo);
@@ -485,7 +496,7 @@ async function testPlay() {
     await dispatch('gp:confirm-long');
     await dispatch('gp:down');
     await dispatch('gp:confirm');
-    const settings = await evaluate(`JSON.parse(localStorage.getItem('playbackSettings') || '{}')`);
+    const settings = await evaluate(`window.Store.getPlaybackSettings()`);
     check('自动连播开关已保存', settings.autoNext === false, JSON.stringify(settings));
     await dispatch('gp:back');
 
@@ -494,7 +505,7 @@ async function testPlay() {
     await dispatch('gp:down');
     await dispatch('gp:down');
     await dispatch('gp:confirm');
-    const ratioSettings = await evaluate(`JSON.parse(localStorage.getItem('playbackSettings') || '{}')`);
+    const ratioSettings = await evaluate(`window.Store.getPlaybackSettings()`);
     check('完成判定阈值可配置并保存', Math.abs(ratioSettings.completedRatio - 1) < 0.001, JSON.stringify(ratioSettings));
     await dispatch('gp:back');
 
@@ -514,6 +525,183 @@ async function testPlay() {
     await dispatch('gp:back');
 
     check('无控制台错误（假 m3u8 网络错误已忽略）', pageErrors.length === 0, pageErrors.join(' | '));
+}
+
+async function testSetting() {
+    log('\n[setting.html]');
+    await evaluate(`window.Store.setPlaybackSettings({ volume: 1 })`);
+    await loadPage('setting.html');
+
+    const initial = await evaluate(`({
+        rows: document.querySelectorAll('.setting-row').length,
+        focus: document.querySelectorAll('.focus').length,
+        volume: (document.querySelector('[data-value-for="volume"]') || {}).textContent || '',
+        settings: window.Store.getAppSettings()
+    })`);
+    check('设置页渲染设置行', initial.rows >= 15, `实际 ${initial.rows}`);
+    check('设置页初始焦点唯一', initial.focus === 1, `实际 ${initial.focus}`);
+    check('默认音量显示为 100%', initial.volume === '100%', initial.volume);
+
+    // 焦点：默认音量 → 倍速 → 自动连播 → 快进步长 → 启用缓存
+    for (let i = 0; i < 4; i++) await dispatch('gp:down');
+    await dispatch('gp:confirm');
+    let state = await evaluate(`({
+        enabled: window.Store.getAppSettings().streamCacheEnabled,
+        maxDisabled: !!document.querySelector('input[data-setting="streamCacheMaxMB"]').disabled,
+        label: (document.querySelector('text-btn[data-setting="streamCacheEnabled"]') || {}).textContent || ''
+    })`);
+    check('可关闭流媒体缓存', state.enabled === false && state.label === '关', JSON.stringify(state));
+    check('关闭缓存后上限滑块禁用', state.maxDisabled === true, JSON.stringify(state));
+
+    await dispatch('gp:right');
+    state = await evaluate(`({
+        enabled: window.Store.getAppSettings().streamCacheEnabled,
+        maxDisabled: !!document.querySelector('input[data-setting="streamCacheMaxMB"]').disabled
+    })`);
+    check('可重新开启流媒体缓存', state.enabled === true, JSON.stringify(state));
+    check('重新开启后上限滑块恢复', state.maxDisabled === false, JSON.stringify(state));
+
+    // 焦点下移到缓存上限并右调一档：4GB → 8GB
+    await dispatch('gp:down');
+    await dispatch('gp:right');
+    const maxMB = await evaluate(`window.Store.getAppSettings().streamCacheMaxMB`);
+    check('可调整缓存上限（4GB → 8GB）', maxMB === 8192, String(maxMB));
+
+    // 继续下移到日志保留天数并循环：365 → 7
+    for (let i = 0; i < 9; i++) await dispatch('gp:down');
+    await dispatch('gp:confirm');
+    const retainDays = await evaluate(`window.Store.getAppSettings().logRetainDays`);
+    check('可调整日志保留天数（365 → 7）', retainDays === 7, String(retainDays));
+
+    check('设置页焦点始终唯一', (await focusState()).count === 1);
+    check('无控制台错误', pageErrors.length === 0, pageErrors.join(' | '));
+}
+
+async function testStreamCache() {
+    log('\n[stream cache]');
+    const counts = new Map();
+    const data = '0123456789';
+    const server = http.createServer((req, res) => {
+        counts.set(req.url, (counts.get(req.url) || 0) + 1);
+        if (req.url === '/live.m3u8') {
+            res.writeHead(200, { 'content-type': 'application/vnd.apple.mpegurl' });
+            res.end('#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\nseg1.ts\n');
+            return;
+        }
+        if (req.url === '/vod.m3u8') {
+            res.writeHead(200, { 'content-type': 'application/vnd.apple.mpegurl' });
+            res.end('#EXTM3U\n#EXT-X-ENDLIST\n');
+            return;
+        }
+        if (req.url === '/data.bin') {
+            const match = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range || '');
+            if (match) {
+                const start = Number(match[1]);
+                const end = match[2] ? Number(match[2]) : data.length - 1;
+                res.writeHead(206, {
+                    'content-type': 'video/mp4',
+                    'content-length': String(end - start + 1),
+                    'content-range': `bytes ${start}-${end}/${data.length}`
+                });
+                res.end(data.slice(start, end + 1));
+                return;
+            }
+            res.writeHead(200, { 'content-type': 'video/mp4', 'content-length': String(data.length) });
+            res.end(data);
+            return;
+        }
+        if (req.url.endsWith('.ts')) {
+            const body = Buffer.alloc(4096, req.url.charCodeAt(1));
+            res.writeHead(200, { 'content-type': 'video/mp2t', 'content-length': body.length });
+            res.end(body);
+            return;
+        }
+        res.writeHead(404);
+        res.end();
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const base = `http://127.0.0.1:${server.address().port}`;
+    const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'moe-stream-cache-'));
+    const maxBytes = 20 * 1024;
+    const enabled = await streamCache.init({
+        dir: cacheDir,
+        maxBytes,
+        maxEntryBytes: 1024 * 1024,
+        playlistTtlMs: 0
+    });
+    check('缓存初始化成功', enabled === true);
+
+    await loadPage('loading.html');
+    await evaluate(`window.__cacheTest = {
+        wrap: (url) => {
+            const bytes = new TextEncoder().encode(url);
+            let binary = '';
+            for (const byte of bytes) binary += String.fromCharCode(byte);
+            return '${streamCache.SCHEME}://s/' + btoa(binary).replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');
+        },
+        get: (url, headers) => new Promise((resolve) => {
+            const xhr = new XMLHttpRequest();
+            xhr.open('GET', url, true);
+            if (headers) for (const name in headers) xhr.setRequestHeader(name, headers[name]);
+            xhr.responseType = 'arraybuffer';
+            xhr.onload = () => resolve({
+                status: xhr.status,
+                text: xhr.response ? new TextDecoder().decode(new Uint8Array(xhr.response)).slice(0, 16) : '',
+                length: xhr.response ? xhr.response.byteLength : -1,
+                contentRange: xhr.getResponseHeader('content-range')
+            });
+            xhr.onerror = () => resolve({ error: true, status: xhr.status });
+            xhr.send();
+        })
+    }; true`);
+    const get = (urlPath, headers) => evaluate(
+        `window.__cacheTest.get(window.__cacheTest.wrap(${JSON.stringify(base + urlPath)}), ${JSON.stringify(headers || null)})`
+    );
+
+    const first = await get('/seg1.ts');
+    const second = await get('/seg1.ts');
+    check('分片首次回源并返回完整数据', first.status === 200 && first.length === 4096, JSON.stringify(first));
+    check('分片第二次命中缓存', second.status === 200 && second.length === 4096 && counts.get('/seg1.ts') === 1,
+        `请求次数 ${counts.get('/seg1.ts')}`);
+
+    await get('/data.bin');
+    const ranged = await get('/data.bin', { Range: 'bytes=2-5' });
+    check('缓存命中支持 Range / 206', ranged.status === 206 && ranged.text === '2345' &&
+        ranged.contentRange === 'bytes 2-5/10', JSON.stringify(ranged));
+    check('Range 命中缓存不再回源', counts.get('/data.bin') === 1, `请求次数 ${counts.get('/data.bin')}`);
+
+    await get('/live.m3u8');
+    await get('/live.m3u8');
+    check('直播播放列表不缓存', counts.get('/live.m3u8') === 2, `请求次数 ${counts.get('/live.m3u8')}`);
+    await get('/vod.m3u8');
+    await get('/vod.m3u8');
+    check('VOD 播放列表命中缓存', counts.get('/vod.m3u8') === 1, `请求次数 ${counts.get('/vod.m3u8')}`);
+
+    const beforeEvict = counts.get('/seg1.ts');
+    for (const name of ['/segA.ts', '/segB.ts', '/segC.ts', '/segD.ts', '/segE.ts']) {
+        await get(name);
+    }
+    const binFiles = fs.readdirSync(cacheDir, { recursive: true })
+        .filter((name) => String(name).endsWith('.bin'));
+    const totalSize = binFiles.reduce((sum, name) => sum + fs.statSync(path.join(cacheDir, name)).size, 0);
+    check('缓存总量不超过上限', totalSize <= maxBytes, `${totalSize} > ${maxBytes}`);
+    check('超出上限时删除最旧条目', binFiles.length < 7, `剩余 ${binFiles.length} 个`);
+
+    await get('/seg1.ts');
+    check('最旧条目已被淘汰并重新回源', counts.get('/seg1.ts') === beforeEvict + 1,
+        `请求次数 ${counts.get('/seg1.ts')}`);
+
+    // 运行时设置（设置页开关 / 上限 / 清空）
+    const disabled = await streamCache.updateLimits({ enabled: false });
+    check('可运行时关闭缓存', disabled.enabled === false, JSON.stringify(disabled));
+    const unlimited = await streamCache.updateLimits({ enabled: true, maxBytes: 0 });
+    check('缓存上限 0 表示无限', unlimited.enabled === true && unlimited.maxBytes === 0,
+        JSON.stringify(unlimited));
+    const cleared = await streamCache.clearAll();
+    check('可一键清空缓存', cleared.entryCount === 0 && cleared.usedBytes === 0, JSON.stringify(cleared));
+
+    server.close();
+    fs.rmSync(cacheDir, { recursive: true, force: true });
 }
 
 async function run() {
@@ -541,6 +729,7 @@ async function run() {
     });
 
     try {
+        await testStreamCache();
         await testLoadingPage();
         await testHome();
         await testHistory();
@@ -549,6 +738,7 @@ async function run() {
         await testCatalog();
         await testDetail();
         await testPlay();
+        await testSetting();
     } catch (error) {
         failures++;
         log(`\n测试执行异常: ${error.stack || error.message}`);

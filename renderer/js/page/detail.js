@@ -8,7 +8,7 @@
  *
  * 功能：
  *   - 展示海报、名称、类型、地区、年份、标签、简介
- *   - 收藏 / 取消收藏（localStorage）
+ *   - 收藏 / 取消收藏（localforage）
  *   - 切换站点 → 刷新剧集列表
  *   - 选择剧集 → 写入播放上下文与历史 → 跳转播放页
  *   - 从观看历史进入时，恢复上次的站点与剧集
@@ -187,7 +187,7 @@
         const item = seriesData[seriesIndex];
         if (!item) return;
 
-        localStorage.setItem('playingM3U8Url', item.url);
+        window.Store.setPlayingUrl(item.url);
         window.Store.setCurrentSite(currentSite);
         window.Store.setCurrentPlayIndex(seriesIndex);
         window.Store.setCurrentEpisodeName(item.name);

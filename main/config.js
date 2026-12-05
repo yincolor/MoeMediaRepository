@@ -22,6 +22,32 @@ const UPDATE_MAX_RETRIES = 10;
 /** 空库或 time 全为空时，回填最近多少天的增量数据（兜底） */
 const INITIAL_BACKFILL_DAYS = 32;
 
+/** 日志默认保留天数（设置页可调整） */
+const LOG_RETAIN_DAYS = 365;
+
+/** 流媒体缓存使用的自定义协议名（渲染进程把 hls.js 请求改写到它，主进程负责磁盘缓存） */
+const STREAM_CACHE_SCHEME = 'moe-stream';
+/** 流媒体缓存总上限（MB）的首次启动默认值，默认 4096；可用环境变量 MOE_STREAM_CACHE_MAX_MB 覆盖（0 表示首次启动默认关闭缓存，之后以设置页为准） */
+const STREAM_CACHE_MAX_MB = envPositiveInt('MOE_STREAM_CACHE_MAX_MB') ?? 4096;
+/** 流媒体缓存总上限（字节） */
+const STREAM_CACHE_MAX_BYTES = STREAM_CACHE_MAX_MB * 1024 * 1024;
+/** 单个缓存条目上限（字节），超过时只代理不落盘，避免整段大 MP4 占满缓存 */
+const STREAM_CACHE_MAX_ENTRY_BYTES = 64 * 1024 * 1024;
+/** VOD 播放列表缓存有效期（毫秒）：过期后重新回源，避免源站更新后一直使用旧列表 */
+const STREAM_CACHE_PLAYLIST_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+/**
+ * 读取非负整数环境变量
+ * @param {string} name
+ * @returns {number|null}
+ */
+function envPositiveInt(name) {
+    const raw = process.env[name];
+    if (raw === undefined || raw === null || String(raw).trim() === '') return null;
+    const value = Number.parseInt(String(raw), 10);
+    return Number.isFinite(value) && value >= 0 ? value : null;
+}
+
 /** 日志文件名前缀：主进程与更新线程分文件写日志，避免并发写同一文件 */
 const LOG_PREFIX_MAIN = 'main';
 const LOG_PREFIX_UPDATE = 'update';
@@ -50,20 +76,33 @@ function posterDir(userCacheDir) {
     return path.join(userCacheDir, APP_NAME, 'poster');
 }
 
+function streamCacheDir(userCacheDir) {
+    return path.join(userCacheDir, APP_NAME, 'stream');
+}
+
 /**
  * 构造更新线程的 workerData
- * @param {object} opts - { dbFilePath, logsDir, updatePrefixFilePath }
+ * @param {{dbFilePath: string, logsDir: string, updatePrefixFilePath: string,
+ *          updateHours?: number, maxRetries?: number, logRetainDays?: number}} opts
  */
-function buildWorkerData({ dbFilePath: workerDbFilePath, logsDir: workerLogsDir, updatePrefixFilePath: workerPrefixFilePath }) {
+function buildWorkerData({
+    dbFilePath: workerDbFilePath,
+    logsDir: workerLogsDir,
+    updatePrefixFilePath: workerPrefixFilePath,
+    updateHours,
+    maxRetries,
+    logRetainDays
+}) {
     return {
         dbFilePath: workerDbFilePath,
         logsDir: workerLogsDir,
         updatePrefixFilePath: workerPrefixFilePath,
-        updateHours: UPDATE_HOURS,
+        updateHours: updateHours ?? UPDATE_HOURS,
         retryIntervalMs: UPDATE_INTERVAL_MS,
         requestTimeoutMs: UPDATE_REQUEST_TIMEOUT_MS,
-        maxRetries: UPDATE_MAX_RETRIES,
-        initialBackfillDays: INITIAL_BACKFILL_DAYS
+        maxRetries: maxRetries ?? UPDATE_MAX_RETRIES,
+        initialBackfillDays: INITIAL_BACKFILL_DAYS,
+        logRetainDays: logRetainDays ?? LOG_RETAIN_DAYS
     };
 }
 
@@ -77,6 +116,11 @@ module.exports = {
     UPDATE_REQUEST_TIMEOUT_MS,
     UPDATE_MAX_RETRIES,
     INITIAL_BACKFILL_DAYS,
+    LOG_RETAIN_DAYS,
+    STREAM_CACHE_SCHEME,
+    STREAM_CACHE_MAX_BYTES,
+    STREAM_CACHE_MAX_ENTRY_BYTES,
+    STREAM_CACHE_PLAYLIST_TTL_MS,
     LOG_PREFIX_MAIN,
     LOG_PREFIX_UPDATE,
     dbDir,
@@ -85,5 +129,6 @@ module.exports = {
     tmpDir,
     updatePrefixFilePath,
     posterDir,
+    streamCacheDir,
     buildWorkerData
 };

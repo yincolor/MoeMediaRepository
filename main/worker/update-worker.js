@@ -20,7 +20,7 @@ const { nowDateTimeStr, buildDateList } = require('../core/schedule.js');
 const { updateDatabaseWithConnection, countUpdateRecords } = require('../db/update.js');
 const { openDatabase, closeDatabase, getLastUpdateTime } = require('../db/sql.js');
 
-log.init(workerData.logsDir, config.LOG_PREFIX_UPDATE);
+log.init(workerData.logsDir, config.LOG_PREFIX_UPDATE, workerData.logRetainDays);
 
 let db = null;
 let isUpdating = false;

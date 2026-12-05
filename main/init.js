@@ -19,6 +19,14 @@ let updateWorker = null;
 let updateStartTimer = null;
 let decompressWorker = null;
 
+/** 运行时更新设置（启动时由 settings.json 快照注入，渲染进程推送后校正） */
+const updateSettings = {
+    autoUpdate: true,
+    updateHours: config.UPDATE_HOURS,
+    updateMaxRetries: config.UPDATE_MAX_RETRIES,
+    logRetainDays: config.LOG_RETAIN_DAYS
+};
+
 /**
  * 应用根目录：开发环境为项目根目录，打包后为 process.resourcesPath
  */
@@ -64,7 +72,8 @@ function ensureUserDataDirs() {
         config.dbDir(userDataPath()),
         config.logsDir(userDataPath()),
         config.tmpDir(userDataPath()),
-        config.posterDir(userCacheDir())
+        config.posterDir(userCacheDir()),
+        config.streamCacheDir(userCacheDir())
     ]) {
         if (!fs.existsSync(dir)) {
             fs.mkdirSync(dir, { recursive: true });
@@ -92,9 +101,9 @@ function copyIfMissing(sourcePath, destPath, label) {
  * 初始化运行环境：目录、日志、静态配置复制。
  * 必须在创建窗口/页面加载前调用。
  */
-function initializeEnvironment() {
+function initializeEnvironment(logRetainDays = config.LOG_RETAIN_DAYS) {
     ensureUserDataDirs();
-    log.init(config.logsDir(userDataPath()), config.LOG_PREFIX_MAIN);
+    log.init(config.logsDir(userDataPath()), config.LOG_PREFIX_MAIN, logRetainDays);
     log.info('app', `当前主进程根路径：${getAppRoot()}`);
     log.info('app', `当前用户数据路径：${userDataPath()}`);
 
@@ -103,6 +112,7 @@ function initializeEnvironment() {
         config.updatePrefixFilePath(userDataPath()),
         '更新前缀文件'
     );
+
 }
 
 /**
@@ -195,7 +205,10 @@ function startUpdateWorker() {
     const workerData = config.buildWorkerData({
         dbFilePath: config.dbFilePath(userDataPath()),
         logsDir: config.logsDir(userDataPath()),
-        updatePrefixFilePath: config.updatePrefixFilePath(userDataPath())
+        updatePrefixFilePath: config.updatePrefixFilePath(userDataPath()),
+        updateHours: updateSettings.updateHours,
+        maxRetries: updateSettings.updateMaxRetries,
+        logRetainDays: updateSettings.logRetainDays
     });
 
     const worker = new Worker(path.join(__dirname, 'worker', 'update-worker.js'), { workerData });
@@ -277,14 +290,75 @@ function getInitialLastUpdateTime() {
 }
 
 /**
+ * 合并设置到更新调度参数（只更新合法值，不触发调度）
+ * @param {object} settings
+ */
+function configureUpdateSettings(settings = {}) {
+    if (typeof settings.autoUpdate === 'boolean') {
+        updateSettings.autoUpdate = settings.autoUpdate;
+    }
+    const hours = Number(settings.updateHours);
+    if ([6, 12, 24].includes(hours)) {
+        updateSettings.updateHours = hours;
+    }
+    const retries = Number(settings.updateMaxRetries);
+    if ([3, 5, 10].includes(retries)) {
+        updateSettings.updateMaxRetries = retries;
+    }
+    const retainDays = Number(settings.logRetainDays);
+    if (Number.isFinite(retainDays) && retainDays > 0) {
+        updateSettings.logRetainDays = Math.floor(retainDays);
+    }
+}
+
+/**
+ * 应用运行时更新设置：关闭自动更新会取消已排期的定时器，重新开启会立即重排。
+ * 正在运行的更新线程不会被强制中断。
+ * @param {object} settings
+ */
+function applyUpdateSettings(settings = {}) {
+    configureUpdateSettings(settings);
+    if (updateStartTimer) {
+        clearTimeout(updateStartTimer);
+        updateStartTimer = null;
+    }
+    if (!updateSettings.autoUpdate) {
+        log.info('update', '自动更新已关闭，取消后续更新调度');
+        return;
+    }
+    if (updateWorker) return;
+    initUpdateScheduler();
+}
+
+/**
+ * 立即检查更新（设置页按钮）：取消排期并立刻启动更新线程
+ * @returns {{started: boolean, reason?: string}}
+ */
+function checkUpdateNow() {
+    if (updateWorker) {
+        return { started: false, reason: 'running' };
+    }
+    if (updateStartTimer) {
+        clearTimeout(updateStartTimer);
+        updateStartTimer = null;
+    }
+    log.info('update', '用户手动触发立即检查更新');
+    startUpdateWorker();
+    return { started: true };
+}
+
+/**
  * 初始化更新调度：
  *  - 已到可更新时间 → 立即启动更新线程；
  *  - 否则定时到下次可更新时间再启动更新线程。
  */
 function initUpdateScheduler() {
+    if (!updateSettings.autoUpdate) return;
+    if (updateStartTimer || updateWorker) return;
+
     const lastUpdateTime = getInitialLastUpdateTime();
     const now = new Date();
-    const schedule = computeUpdateSchedule(lastUpdateTime, now, config.UPDATE_HOURS);
+    const schedule = computeUpdateSchedule(lastUpdateTime, now, updateSettings.updateHours);
 
     if (schedule.due) {
         log.info('update', '已到可更新时间，立即启动更新线程');
@@ -328,6 +402,9 @@ module.exports = {
     initializeEnvironment,
     hasDatabase,
     prepareDatabase,
+    configureUpdateSettings,
+    applyUpdateSettings,
+    checkUpdateNow,
     initUpdateScheduler,
     cleanup
 };

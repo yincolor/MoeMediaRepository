@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>全局设置</title>
+    <link rel="stylesheet" href="../css/Theme.css">
+    <link rel="stylesheet" href="../css/common.css">
+    <script src="../js/components/icon_btn.js"></script>
+    <script src="../js/components/text_btn.js"></script>
+    <script src="../js/utils.js"></script>
+    <script src="../js/localforage.min.js"></script>
+    <script src="../js/core/storage.js"></script>
+    <script src="../js/core/store.js"></script>
+    <script src="../js/core/focus.js"></script>
+    <script src="../js/core/page.js"></script>
+    <script src="../js/gamepad.js"></script>
+    <script src="../js/keyboard_simulate.js"></script>
+    <script src="../js/page/setting.js"></script>
+</head>
+
+<body>
+    <div class="page-container setting-page">
+        <div class="page-titlebar">
+            <span class="page-title">全局设置</span>
+            <span class="page-hint">上下选择 · 左右调整 · 确认切换 · 返回键返回</span>
+        </div>
+
+        <div class="page-body setting-list scroll-y">
+            <section class="setting-group">
+                <h2 class="setting-group-title">播放</h2>
+                <div class="setting-row">
+                    <span class="setting-label">默认音量</span>
+                    <input type="range" data-setting="volume" min="0" max="100" step="5" value="100"
+                        aria-label="默认音量">
+                    <span class="setting-value" data-value-for="volume"></span>
+                </div>
+                <div class="setting-row">
+                    <span class="setting-label">默认倍速</span>
+                    <text-btn data-setting="playbackRate"></text-btn>
+                </div>
+                <div class="setting-row">
+                    <span class="setting-label">自动连播</span>
+                    <text-btn data-setting="autoNext"></text-btn>
+                </div>
+                <div class="setting-row">
+                    <span class="setting-label">快进 / 快退步长</span>
+                    <text-btn data-setting="seekStep"></text-btn>
+                </div>
+            </section>
+
+            <section class="setting-group">
+                <h2 class="setting-group-title">流媒体缓存</h2>
+                <div class="setting-row">
+                    <span class="setting-label">启用缓存</span>
+                    <text-btn data-setting="streamCacheEnabled"></text-btn>
+                </div>
+                <div class="setting-row" data-row="streamCacheMaxMB">
+                    <span class="setting-label">缓存上限</span>
+                    <input type="range" data-setting="streamCacheMaxMB" min="0" max="7" step="1" value="2"
+                        aria-label="缓存上限">
+                    <span class="setting-value" data-value-for="streamCacheMaxMB"></span>
+                </div>
+                <div class="setting-row">
+                    <span class="setting-label">VOD 播放列表有效期</span>
+                    <text-btn data-setting="streamCachePlaylistTtlDays"></text-btn>
+                </div>
+                <div class="setting-row setting-row-info">
+                    <span class="setting-label">缓存占用</span>
+                    <span class="setting-value" data-cache-stats>读取中…</span>
+                    <text-btn data-action="clearCache">清空缓存</text-btn>
+                </div>
+            </section>
+
+            <section class="setting-group">
+                <h2 class="setting-group-title">数据更新</h2>
+                <div class="setting-row">
+                    <span class="setting-label">自动更新</span>
+                    <text-btn data-setting="autoUpdate"></text-btn>
+                </div>
+                <div class="setting-row">
+                    <span class="setting-label">更新检查周期</span>
+                    <text-btn data-setting="updateHours"></text-btn>
+                </div>
+                <div class="setting-row">
+                    <span class="setting-label">失败重试次数</span>
+                    <text-btn data-setting="updateMaxRetries"></text-btn>
+                </div>
+                <div class="setting-row setting-row-info">
+                    <span class="setting-label">立即检查更新</span>
+                    <span class="setting-value" data-update-status></span>
+                    <text-btn data-action="checkUpdate">立即检查</text-btn>
+                </div>
+            </section>
+
+            <section class="setting-group">
+                <h2 class="setting-group-title">历史与浏览</h2>
+                <div class="setting-row">
+                    <span class="setting-label">观看历史保留条数</span>
+                    <text-btn data-setting="historyMaxEntries"></text-btn>
+                </div>
+                <div class="setting-row">
+                    <span class="setting-label">目录每页数量</span>
+                    <text-btn data-setting="catalogPageSize"></text-btn>
+                </div>
+            </section>
+
+            <section class="setting-group">
+                <h2 class="setting-group-title">日志</h2>
+                <div class="setting-row">
+                    <span class="setting-label">日志保留天数</span>
+                    <text-btn data-setting="logRetainDays"></text-btn>
+                </div>
+            </section>
+        </div>
+    </div>
+</body>
+
+</html>

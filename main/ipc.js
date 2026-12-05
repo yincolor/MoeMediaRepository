@@ -8,7 +8,9 @@ const fs = require('node:fs');
 const { ipcMain } = require('electron');
 const log = require('./core/log.js');
 const config = require('./config.js');
-const { getAppRoot, userCacheDir } = require('./init.js');
+const init = require('./init.js');
+const settings = require('./settings.js');
+const streamCache = require('./stream/cache.js');
 const {
     getInfosByVidList,
     getPostersByVidList,
@@ -80,7 +82,7 @@ function registerIpcHandlers({ getMainWindow }) {
     ipcMain.handle('get-poster-file-path-list-by-vids', async (ev, vids) => {
         log.info('poster', `获取海报文件路径，vid 列表长度: ${Array.isArray(vids) ? vids.length : 0}`);
 
-        const cachedMap = getCachedPosterFilePathListByVids(config.posterDir(userCacheDir()), vids);
+        const cachedMap = getCachedPosterFilePathListByVids(config.posterDir(init.userCacheDir()), vids);
 
         const vidList = Array.isArray(vids) ? vids : [];
         const missingVids = vidList.filter(vid => !cachedMap[vid]);
@@ -90,7 +92,7 @@ function registerIpcHandlers({ getMainWindow }) {
             PosterDownloadControllers[taskId] = controller;
 
             processMissingPosterFiles(missingVids, {
-                posterDir: config.posterDir(userCacheDir()),
+                posterDir: config.posterDir(init.userCacheDir()),
                 getPosterUrlsByVids: getPostersByVidList,
                 controller,
                 onPosterSaved: (vid, filePath) => {
@@ -133,7 +135,7 @@ function registerIpcHandlers({ getMainWindow }) {
 
     ipcMain.handle('get-site-cfg', async () => {
         log.info('config', '获取站点配置');
-        const siteCfgPath = path.join(getAppRoot(), 'site_cfg.json');
+        const siteCfgPath = path.join(init.getAppRoot(), 'site_cfg.json');
         if (!fs.existsSync(siteCfgPath)) {
             log.warn('config', `站点配置文件不存在: ${siteCfgPath}`);
             return {};
@@ -149,6 +151,40 @@ function registerIpcHandlers({ getMainWindow }) {
     ipcMain.handle('get-recommend-candidates', async (ev, limit) => {
         log.info('db', `查询随机推荐候选列表，条数: ${limit || 500}`);
         return getRecommendCandidates(limit || 500);
+    });
+
+    /* ======================== 全局设置 / 缓存 / 更新 ======================== */
+
+    ipcMain.handle('apply-app-settings', async (ev, raw) => {
+        const next = settings.save(init.userDataPath(), raw);
+        log.info('settings', `应用全局设置: ${JSON.stringify(next)}`);
+
+        // 日志保留天数立即生效
+        log.setRetainDays(next.logRetainDays);
+        // 更新调度开关/周期/重试次数
+        init.applyUpdateSettings(next);
+        // 缓存开关/上限/播放列表有效期（上限调小会立即淘汰）
+        const cache = await streamCache.updateLimits(
+            settings.cacheOptions(next, config.streamCacheDir(init.userCacheDir()))
+        );
+        return { settings: next, cache };
+    });
+
+    ipcMain.handle('get-stream-cache-stats', async () => {
+        return streamCache.getStats();
+    });
+
+    ipcMain.handle('clear-stream-cache', async () => {
+        log.info('cache', '用户请求清空流媒体缓存');
+        return streamCache.clearAll();
+    });
+
+    ipcMain.handle('check-update-now', async () => {
+        const result = init.checkUpdateNow();
+        if (!result.started) {
+            log.info('update', `立即检查更新未启动: ${result.reason}`);
+        }
+        return result;
     });
 }
 

@@ -14,6 +14,7 @@ const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10MB
 let logDir = null;
 let logPrefix = 'moe';
 let currentDate = '';
+let retainDays = RETAIN_DAYS;
 
 function pad(n) {
     return String(n).padStart(2, '0');
@@ -36,18 +37,35 @@ function todayStr() {
 /**
  * 初始化日志目录，并清理超过保留期的日志文件
  * @param {string} dir - 日志目录路径
+ * @param {string} [prefix] - 日志文件名前缀
+ * @param {number} [days] - 日志保留天数（默认 365）
  */
-function init(dir, prefix = 'moe') {
+function init(dir, prefix = 'moe', days = RETAIN_DAYS) {
     if (!dir) {
         throw new Error('日志目录不能为空');
     }
     logDir = dir;
     logPrefix = prefix || 'moe';
+    retainDays = normalizeRetainDays(days);
     if (!fs.existsSync(logDir)) {
         fs.mkdirSync(logDir, { recursive: true });
     }
     cleanupOldLogs();
-    console.log(`[log.js] 日志目录已初始化: ${logDir}`);
+    console.log(`[log.js] 日志目录已初始化: ${logDir}（保留 ${retainDays} 天）`);
+}
+
+function normalizeRetainDays(days) {
+    const value = Number(days);
+    return Number.isFinite(value) && value > 0 ? Math.floor(value) : RETAIN_DAYS;
+}
+
+/**
+ * 运行时更新日志保留天数（设置页修改后立即生效）
+ * @param {number} days
+ */
+function setRetainDays(days) {
+    retainDays = normalizeRetainDays(days);
+    cleanupOldLogs();
 }
 
 /**
@@ -56,7 +74,7 @@ function init(dir, prefix = 'moe') {
 function cleanupOldLogs() {
     if (!logDir || !fs.existsSync(logDir)) return;
     try {
-        const cutoff = Date.now() - RETAIN_DAYS * 24 * 60 * 60 * 1000;
+        const cutoff = Date.now() - retainDays * 24 * 60 * 60 * 1000;
         for (const name of fs.readdirSync(logDir)) {
             const file = path.join(logDir, name);
             const stat = fs.statSync(file);
@@ -118,6 +136,7 @@ function fatal(moduleName, message) { write('FATAL', moduleName, message); }
 module.exports = {
     LEVELS,
     init,
+    setRetainDays,
     debug,
     info,
     warn,
