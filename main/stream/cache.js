@@ -780,6 +780,25 @@ async function handleProtocolRequest(request) {
 }
 
 /**
+ * 查询一批 URL 中哪些已经存在于磁盘缓存中。
+ * 仅用于播放页进度条展示「可立即回看」区间，不读取文件内容，开销很小。
+ * @param {string[]} urls - 待查询的原始流媒体 URL
+ * @returns {string[]} - 已缓存的 URL 列表
+ */
+function getCachedUrls(urls) {
+    if (!enabled || !Array.isArray(urls) || urls.length === 0) return [];
+
+    const result = [];
+    const seen = new Set();
+    for (const url of urls) {
+        if (typeof url !== 'string' || !url || seen.has(url)) continue;
+        seen.add(url);
+        if (entries.has(hashUrl(url))) result.push(url);
+    }
+    return result;
+}
+
+/**
  * 当前缓存运行状态（供设置页显示）
  * @returns {{enabled: boolean, dir: string, maxBytes: number, usedBytes: number, entryCount: number,
  *            maxEntryBytes: number, playlistTtlMs: number}}
@@ -843,6 +862,7 @@ module.exports = {
     wrapUrl,
     unwrapUrl,
     formatBytes,
+    getCachedUrls,
     getStats,
     updateLimits,
     clearAll

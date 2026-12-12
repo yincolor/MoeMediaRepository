@@ -174,6 +174,10 @@ function registerIpcHandlers({ getMainWindow }) {
         return streamCache.getStats();
     });
 
+    ipcMain.handle('get-cached-urls', async (ev, urls) => {
+        return streamCache.getCachedUrls(Array.isArray(urls) ? urls : []);
+    });
+
     ipcMain.handle('clear-stream-cache', async () => {
         log.info('cache', '用户请求清空流媒体缓存');
         return streamCache.clearAll();

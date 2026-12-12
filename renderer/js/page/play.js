@@ -32,6 +32,25 @@
     const PLAY_RATES = [0.5, 0.75, 1, 1.25, 1.5, 2];
     const AUTO_NEXT_DELAY_MS = 1200;
 
+    /**
+     * hls.js 缓冲/预取配置
+     *  - maxBufferLength / maxBufferSize：前向预读目标与字节上限，减少网络抖动导致的卡顿；
+     *  - startFragPrefetch：起播阶段提前预取首个分片；
+     *  - backBufferLength：保留已播内容，方向键后退回看可直接命中；
+     *  - 重试参数：弱网下减少一次分片失败就中断播放的情况。
+     */
+    const HLS_BUFFER_CONFIG = {
+        maxBufferLength: 120,
+        maxMaxBufferLength: 200,
+        maxBufferSize: 200 * 1000 * 1000,
+        startFragPrefetch: true,
+        backBufferLength: 160,
+        fragLoadingMaxRetry: 6,
+        fragLoadingRetryDelay: 500,
+        manifestLoadingMaxRetry: 4,
+        levelLoadingMaxRetry: 4
+    };
+
     /* ======================== 控制层组件访问 ======================== */
 
     function qs(selector) {
@@ -42,9 +61,11 @@
         processBar() {
             return qs('.control-layer .process');
         },
-        processInput() {
-            const bar = ui.processBar();
-            return bar ? bar.querySelector('input[type="range"]') : null;
+        processTrack() {
+            return qs('.control-layer .process-track');
+        },
+        processCached() {
+            return qs('.control-layer .process-cached');
         },
         processTimes() {
             const bar = ui.processBar();
@@ -124,11 +145,23 @@
     let seriesLoadingPromise = null;
     let isSwitchingEpisode = false;
 
+    /** 当前 hls 媒体列表的分片（时间区间 + 原始 URL） */
+    let fragmentRanges = [];
+    /** 已确认存在于磁盘缓存的分片 URL */
+    let diskCachedUrls = new Set();
+    /** 磁盘缓存对应的时间区间 */
+    let diskCacheRanges = [];
+    /** 缓存查询请求序号，避免过期响应覆盖新结果 */
+    let cacheQueryToken = 0;
+    /** 上一次渲染缓存层的区间签名，避免重复操作 DOM */
+    let lastCachedRangesKey = '';
+
     /* ======================== 控制条显隐 ======================== */
 
     function showProcessBar() {
         if (menuOpen || episodePanelOpen) return;
         ui.toggleVisible(ui.processBar(), true);
+        updateProgressBar();
         resetControlBarHideTimer();
     }
 
@@ -189,11 +222,13 @@
             ? (currentTime / duration) * 100
             : 0;
 
-        const input = ui.processInput();
-        if (input) {
-            input.value = percent;
-            input.style.setProperty('--progress', `${percent}%`);
+        const track = ui.processTrack();
+        if (track) {
+            track.style.setProperty('--progress', `${percent}%`);
+            track.setAttribute('aria-valuenow', String(Math.round(percent)));
         }
+
+        updateCachedLayer(video, duration);
 
         const times = ui.processTimes();
         const currentText = formatTime(currentTime, '00:00:00');
@@ -204,6 +239,145 @@
         if (times.end && times.end.textContent !== endText) {
             times.end.textContent = endText;
         }
+    }
+
+    /* ======================== 已缓存进度区间 ======================== */
+
+    /** 把 TimeRanges 转成 [{start, end}] */
+    function timeRangesToArray(timeRanges) {
+        const result = [];
+        if (!timeRanges) return result;
+        for (let i = 0; i < timeRanges.length; i++) {
+            const start = timeRanges.start(i);
+            const end = timeRanges.end(i);
+            if (Number.isFinite(start) && Number.isFinite(end) && end > start) {
+                result.push({ start, end });
+            }
+        }
+        return result;
+    }
+
+    /** 合并重叠或相邻的时间区间 */
+    function mergeTimeRanges(ranges, gap = 0.25) {
+        const sorted = ranges
+            .filter(range => range.end > range.start)
+            .sort((a, b) => a.start - b.start);
+        const merged = [];
+        for (const range of sorted) {
+            const last = merged[merged.length - 1];
+            if (last && range.start <= last.end + gap) {
+                last.end = Math.max(last.end, range.end);
+            } else {
+                merged.push({ start: range.start, end: range.end });
+            }
+        }
+        return merged;
+    }
+
+    /**
+     * 渲染「已缓存 / 可立即播放」层：
+     * MSE 缓冲（预读取 + 回看）与磁盘缓存区间取并集，统一使用同一种样式。
+     */
+    function updateCachedLayer(video, duration) {
+        const container = ui.processCached();
+        if (!container) return;
+
+        if (!Number.isFinite(duration) || duration <= 0) {
+            if (lastCachedRangesKey !== '') {
+                container.replaceChildren();
+                lastCachedRangesKey = '';
+            }
+            return;
+        }
+
+        const merged = mergeTimeRanges([
+            ...timeRangesToArray(video.buffered),
+            ...diskCacheRanges
+        ]);
+        const key = merged.map(range => `${range.start.toFixed(2)}-${range.end.toFixed(2)}`).join('|');
+        if (key === lastCachedRangesKey) return;
+        lastCachedRangesKey = key;
+
+        const fragment = document.createDocumentFragment();
+        for (const range of merged) {
+            const start = Math.max(0, Math.min(duration, range.start));
+            const end = Math.max(start, Math.min(duration, range.end));
+            if (end - start < 0.05) continue;
+
+            const segment = document.createElement('i');
+            segment.style.left = `${(start / duration) * 100}%`;
+            segment.style.width = `${((end - start) / duration) * 100}%`;
+            fragment.appendChild(segment);
+        }
+        container.replaceChildren(fragment);
+    }
+
+    /** 清空当前剧集的分片/磁盘缓存状态 */
+    function resetDiskCacheState() {
+        fragmentRanges = [];
+        diskCachedUrls = new Set();
+        diskCacheRanges = [];
+        cacheQueryToken++;
+        lastCachedRangesKey = '';
+        const container = ui.processCached();
+        if (container) container.replaceChildren();
+    }
+
+    /** 根据已缓存 URL 重新计算磁盘缓存时间区间 */
+    function rebuildDiskCacheRanges() {
+        diskCacheRanges = fragmentRanges
+            .filter(item => item.url && diskCachedUrls.has(item.url))
+            .map(item => ({ start: item.start, end: item.end }));
+    }
+
+    /** 从 hls 的 level details 收集分片时间区间 */
+    function collectFragmentRanges(details) {
+        const fragments = details && Array.isArray(details.fragments) ? details.fragments : [];
+        fragmentRanges = fragments
+            .map(fragment => ({
+                start: Number(fragment.start),
+                end: Number(fragment.start) + (Number(fragment.duration) || 0),
+                url: fragment.url
+            }))
+            .filter(item => Number.isFinite(item.start) && Number.isFinite(item.end) && item.end > item.start && item.url);
+        rebuildDiskCacheRanges();
+    }
+
+    /** 向主进程查询当前分片列表中哪些已经落盘 */
+    function queryDiskCacheRanges() {
+        if (!streamCacheScheme() || fragmentRanges.length === 0) {
+            diskCacheRanges = [];
+            return;
+        }
+        if (!window.moebox || typeof window.moebox.getCachedUrls !== 'function') {
+            return;
+        }
+
+        const token = ++cacheQueryToken;
+        const urls = [...new Set(fragmentRanges.map(item => item.url))];
+        window.moebox.getCachedUrls(urls)
+            .then(cachedUrls => {
+                if (token !== cacheQueryToken) return;
+                // 合并而不是覆盖，避免查询期间刚下载完成的分片被旧结果覆盖
+                for (const url of cachedUrls) {
+                    diskCachedUrls.add(url);
+                }
+                rebuildDiskCacheRanges();
+                lastCachedRangesKey = '';
+                updateProgressBar();
+            })
+            .catch(error => {
+                console.warn('[play.js] 查询磁盘缓存进度失败:', error.message);
+            });
+    }
+
+    /** 记录刚下载完成的分片（流缓存开启时，请求返回即已落盘） */
+    function markFragmentCached(fragment) {
+        if (!fragment || !fragment.url || !streamCacheScheme()) return;
+        diskCachedUrls.add(fragment.url);
+        rebuildDiskCacheRanges();
+        lastCachedRangesKey = '';
+        updateProgressBar();
     }
 
     /* ======================== 播放进度持久化 ======================== */
@@ -878,20 +1052,54 @@
     }
 
     function bindProgressBarEvents() {
-        const input = ui.processInput();
-        if (!input) return;
+        const track = ui.processTrack();
+        if (!track) return;
 
-        input.addEventListener('input', () => {
+        let dragging = false;
+
+        const seekFromPointer = (event) => {
             const video = ui.video();
             if (!video || !isFinite(video.duration) || video.duration <= 0) return;
 
-            const percent = parseFloat(input.value);
-            if (isNaN(percent)) return;
+            const rect = track.getBoundingClientRect();
+            if (rect.width <= 0) return;
 
-            video.currentTime = (percent / 100) * video.duration;
+            const ratio = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));
+            video.currentTime = ratio * video.duration;
             updateProgressBar();
             showProcessBar();
+        };
+
+        track.addEventListener('pointerdown', (event) => {
+            if (event.button !== undefined && event.button !== 0) return;
+            dragging = true;
+            if (typeof track.setPointerCapture === 'function') {
+                track.setPointerCapture(event.pointerId);
+            }
+            seekFromPointer(event);
+            event.preventDefault();
         });
+
+        track.addEventListener('pointermove', (event) => {
+            if (!dragging) return;
+            seekFromPointer(event);
+        });
+
+        const endDrag = (event) => {
+            if (!dragging) return;
+            dragging = false;
+            if (typeof track.releasePointerCapture === 'function') {
+                try {
+                    track.releasePointerCapture(event.pointerId);
+                } catch (error) {
+                    // 指针可能已失效，忽略
+                }
+            }
+            saveProgress(false);
+        };
+
+        track.addEventListener('pointerup', endDrag);
+        track.addEventListener('pointercancel', endDrag);
     }
 
     function bindVideoEvents() {
@@ -905,6 +1113,7 @@
             updateProgressBar();
             maybeSaveProgress();
         });
+        video.addEventListener('progress', updateProgressBar);
         video.addEventListener('durationchange', () => {
             updateProgressBar();
             applyResumeTime(video);
@@ -928,8 +1137,6 @@
         });
         video.addEventListener('ended', () => {
             updatePlayButton(false);
-            const input = ui.processInput();
-            if (input) input.value = 0;
             showProcessBar();
             hideBuffering();
             saveProgress(true);
@@ -942,6 +1149,7 @@
         video.addEventListener('stalled', showBuffering);
         video.addEventListener('seeked', () => {
             hideBuffering();
+            updateProgressBar();
             saveProgress(false);
         });
         video.addEventListener('error', hideBuffering);
@@ -950,6 +1158,7 @@
     /* ======================== 播放源 ======================== */
 
     function destroyHls() {
+        resetDiskCacheState();
         if (!hls) return;
         try {
             hls.destroy();
@@ -1049,7 +1258,11 @@
 
     function playWithHlsJs(video, m3u8Url, HlsLib) {
         const scheme = streamCacheScheme();
-        hls = new HlsLib(scheme ? { xhrSetup: createStreamCacheXhrSetup(scheme) } : {});
+        const hlsConfig = { ...HLS_BUFFER_CONFIG };
+        if (scheme) {
+            hlsConfig.xhrSetup = createStreamCacheXhrSetup(scheme);
+        }
+        hls = new HlsLib(hlsConfig);
         hls.loadSource(m3u8Url);
         hls.attachMedia(video);
 
@@ -1057,6 +1270,19 @@
             video.play().catch((error) => {
                 console.log('[play.js] 自动播放被拦截，请手动点击播放:', error.message);
             });
+        });
+
+        // 媒体列表加载后，把分片映射成时间区间，并查询其中哪些已落盘
+        hls.on(HlsLib.Events.LEVEL_LOADED, (event, data) => {
+            collectFragmentRanges(data && data.details);
+            queryDiskCacheRanges();
+            lastCachedRangesKey = '';
+            updateProgressBar();
+        });
+
+        // 新分片下载完成即已写入磁盘缓存，直接标记，避免反复 IPC 查询
+        hls.on(HlsLib.Events.FRAG_LOADED, (event, data) => {
+            markFragmentCached(data && data.frag);
         });
 
         hls.on(HlsLib.Events.ERROR, (event, data) => {

@@ -650,37 +650,65 @@ dialog[open] {
     color: var(--color-text);
 }
 
-.play-page .process input[type="range"] {
-    --progress: 0%;
+.play-page .process-track {
+    position: relative;
     flex: 1 1 auto;
-    height: 8px;
+    height: 1.6em;
     margin: 0 0.2em;
-    appearance: none;
-    -webkit-appearance: none;
-    border: none;
+    cursor: pointer;
+    touch-action: none;
+}
+
+.play-page .process-track-fill {
+    position: absolute;
+    top: 50%;
+    right: 0;
+    left: 0;
+    height: 8px;
+    transform: translateY(-50%);
+    overflow: hidden;
     border-radius: var(--border-radius-pill);
-    outline: none;
-    background: linear-gradient(90deg, var(--color-accent) var(--progress), rgba(255, 255, 255, 0.18) var(--progress));
+    background: var(--color-border-strong);
+    pointer-events: none;
 }
 
-.play-page .process input[type="range"]::-webkit-slider-thumb {
-    width: 18px;
-    height: 18px;
-    appearance: none;
-    -webkit-appearance: none;
-    border: none;
-    border-radius: 50%;
-    background-color: #fff;
-    box-shadow: 0 0 0 4px var(--color-accent-soft), 0 0 14px var(--color-accent-glow);
+.play-page .process-cached,
+.play-page .process-played {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    pointer-events: none;
 }
 
-.play-page .process input[type="range"]::-moz-range-thumb {
+.play-page .process-cached {
+    width: 100%;
+}
+
+.play-page .process-cached i {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    background: var(--color-text-muted);
+    opacity: 0.5;
+}
+
+.play-page .process-played {
+    width: var(--progress, 0%);
+    background: var(--color-accent);
+}
+
+.play-page .process-thumb {
+    position: absolute;
+    top: 50%;
+    left: var(--progress, 0%);
     width: 18px;
     height: 18px;
-    border: none;
+    transform: translate(-50%, -50%);
     border-radius: 50%;
-    background-color: #fff;
+    background: var(--color-text);
     box-shadow: 0 0 0 4px var(--color-accent-soft), 0 0 14px var(--color-accent-glow);
+    pointer-events: none;
 }
 
 .play-page .playstop {

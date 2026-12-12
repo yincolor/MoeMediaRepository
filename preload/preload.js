@@ -134,6 +134,15 @@ contextBridge.exposeInMainWorld('moebox', {
     },
 
     /**
+     * 查询一批 URL 中哪些已经存在于流媒体磁盘缓存
+     * @param {string[]} urls - 原始流媒体 URL 列表
+     * @returns {Promise<string[]>} - 已缓存的 URL 列表
+     */
+    getCachedUrls: async (urls) => {
+        return await ipcRenderer.invoke('get-cached-urls', urls);
+    },
+
+    /**
      * 清空流媒体缓存
      * @returns {Promise<object>} 最新缓存统计
      */
