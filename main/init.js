@@ -275,8 +275,8 @@ async function stopUpdateWorker() {
 }
 
 /**
- * 从数据库 t_info.time 获取上次更新时间；
- * 空库或 time 全为空时，按 INITIAL_BACKFILL_DAYS 生成兜底时间。
+ * 从数据库状态表 t_update_state 获取上次更新时间；
+ * 无有效状态时，按 INITIAL_BACKFILL_DAYS 生成兜底时间。
  */
 function getInitialLastUpdateTime() {
     const lastUpdateTime = getLastUpdateTime();

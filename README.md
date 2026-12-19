@@ -107,7 +107,7 @@ npm start
    - 先写入 `media.db.tmp`，完成后校验前 16 字节是否为 `SQLite format 3\0`，再原子重命名；
    - 失败时删除临时文件并在 loading 页显示错误；
 4. 数据库就绪后加载 `home.html`；已存在数据库时直接进入首页；
-5. 读取 `t_info.time` 的 `MAX(time)` 判断是否到期，按需启动更新线程。
+5. 读取状态表 `t_update_state` 中记录的上次更新时间判断是否到期，按需启动更新线程。
 
 ### 运行期数据位置（Linux）
 
@@ -171,28 +171,34 @@ npm start
 
 ### 数据库
 
-使用 better-sqlite3 单连接（WAL 模式 + `busy_timeout`），三张表：
+使用 better-sqlite3 单连接（WAL 模式 + `busy_timeout`），四张表：
 
 - `t_info`：影视基础信息（`vid` 主键，含 `media_type`、`name`、`time` 等）
 - `t_poster`：海报 URL（`vid` 关联）
 - `t_playlist`：播放链接（`vid + site_name`，`url_list` 为 base64 编码文本）
+- `t_update_state`：单行状态表，保存上次成功更新时间（`last_update_time`，`yyyy-MM-dd HH:mm:ss`）
+
+`t_update_state` 由 `openDatabase()` 自动创建；旧版数据库升级时，若状态表为空则一次性从 `t_info` 的 `MAX(time)` 迁移，避免重复拉取历史更新。
 
 中文等文本字段入库前经 URL-safe Base64 编码，出库时统一解码。
 
 ### 更新调度
 
-- 上次更新时间直接取 `t_info.time` 的 `MAX(time)`（无需状态文件），并补上当前本地时间；等价于 `MAX(time) < 今天` 时判定到期。
+- 上次成功更新时间保存在数据库 `t_update_state.last_update_time`（无需额外状态文件，随 `media.db` 一起备份迁移）。
 - 主进程启动时读取该时间：
   - 已到期 → 立即启动更新线程；
   - 未到期 → 定时到下次可更新时间再启动。
-- 空库或 `time` 全为空时，按 `INITIAL_BACKFILL_DAYS` 回填最近 N 天。
+- 更新线程完成全部写库后写入新的更新时间（日期部分为本次处理的最后文件日期，时间部分为完成时刻）。
+- 空库或无有效状态时，按 `INITIAL_BACKFILL_DAYS` 回填最近 N 天。
 
 ### 更新线程（`worker_threads`）
 
 独立于主进程执行「下载 → 解压 → 解析 → 写库」：
 
-- 逐天下载 `.json.gz`，解压后按 `vid` 查重（存在则更新、不存在则新增），单次调用在一个事务内执行，失败自动回滚；
-- 今天的文件请求失败则放弃本轮、等待重试；
+- 先请求全部待更新日期的 `.json.gz`，再按日期顺序统一写库；解压后按 `vid` 查重（存在则更新、不存在则新增），单次调用在一个事务内执行，失败自动回滚；
+- 写库后按日期顺序计算可推进到的最新日期并写入 `t_update_state`；若后续日期失败，已完成的部分不会在下次重试时重复请求；
+- 历史日期返回 404 视为当天无更新文件，跳过并允许进度越过该日期（更新文件不保证每天都有）；今天的 404 视为可能尚未发布，本轮结束并等待重试；
+- 网络错误、解析错误等临时失败会阻断进度推进到该日期之前，避免永久漏掉该日期的更新；
 - 失败每 `UPDATE_INTERVAL_MS` 重试一次，超过 `UPDATE_MAX_RETRIES` 后放弃并退出线程；
 - 更新成功后线程退出，下次启动应用时再次检测。
 

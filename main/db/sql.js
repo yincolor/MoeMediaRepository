@@ -18,6 +18,21 @@ const log = require('../core/log.js');
 let db = null;
 
 /**
+ * 业务表结构 DDL（幂等）：
+ *  - t_update_state：单行状态表，保存上次成功更新日期时间（yyyy-MM-dd HH:mm:ss）。
+ * 已有数据库通过 openDatabase 自动补建该表，无需重新生成初始 media.db.xz。
+ */
+const TABLE_DDL = [
+    {
+        name: 't_update_state',
+        sql: `CREATE TABLE IF NOT EXISTS t_update_state (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            last_update_time TEXT NOT NULL
+        )`
+    }
+];
+
+/**
  * 表结构索引 DDL（幂等）：
  *  - ux_poster_vid_url：t_poster(vid, url) 唯一索引，同时支持按 vid 前缀查询与 INSERT OR IGNORE 去重；
  *  - ux_playlist_vid_site：t_playlist(vid, site_name) 唯一索引，同时支持按 vid 前缀查询与 UPSERT。
@@ -47,6 +62,68 @@ const INDEX_DDL = [
         sql: 'CREATE INDEX IF NOT EXISTS idx_t_info_time ON t_info(time)'
     }
 ];
+
+/**
+ * 判断是否为合法的更新时间字符串
+ * @param {string} value - 待校验字符串
+ * @returns {boolean}
+ */
+function isValidUpdateTime(value) {
+    return typeof value === 'string' && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(value);
+}
+
+/**
+ * 从旧版 t_info.MAX(time) 迁移更新时间：仅当状态表为空且 t_info 有有效日期时写入，
+ * 避免老用户升级后状态丢失导致重复拉取历史更新。
+ * @param {Database} database - 数据库连接对象
+ * @returns {void}
+ */
+function migrateLegacyUpdateState(database) {
+    const stateRow = database.prepare(
+        'SELECT last_update_time FROM t_update_state WHERE id = 1'
+    ).get();
+    if (stateRow && String(stateRow.last_update_time || '').trim()) return;
+
+    const hasInfoTable = database.prepare(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 't_info'"
+    ).get();
+    if (!hasInfoTable) return;
+
+    const row = database.prepare(`
+        SELECT MAX(time) || strftime(' %H:%M:%S', 'now', 'localtime') AS lastUpdateTime
+        FROM t_info
+    `).get();
+    const value = row && row.lastUpdateTime ? String(row.lastUpdateTime).trim() : '';
+    if (!value || value.length < 11 || !/^\d{4}-\d{2}-\d{2}/.test(value)) return;
+
+    database.prepare(`
+        INSERT OR IGNORE INTO t_update_state (id, last_update_time) VALUES (1, ?)
+    `).run(value);
+    log.info('db', `已从 t_info.MAX(time) 迁移上次更新时间: ${value}`);
+}
+
+/**
+ * 创建/补齐业务表（幂等），并执行旧状态迁移
+ * @param {Database} database - 数据库连接对象
+ * @returns {void}
+ */
+function ensureSchemaTables(database) {
+    if (!database) throw new Error('数据库连接未初始化');
+
+    const tables = new Set(
+        database.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map(row => row.name)
+    );
+
+    for (const item of TABLE_DDL) {
+        if (tables.has(item.name)) continue;
+        const start = Date.now();
+        database.exec(item.sql);
+        tables.add(item.name);
+        log.info('db', `已创建表 ${item.name}，耗时 ${Date.now() - start} ms`);
+    }
+
+    migrateLegacyUpdateState(database);
+}
 
 /**
  * 创建/补齐索引（幂等），仅对已存在的表执行，可在 openDatabase 内部或测试建表后调用
@@ -118,6 +195,7 @@ function openDatabase(dbFilePath) {
         db = new Database(dbFilePath);
         db.pragma('journal_mode = WAL');
         db.pragma('busy_timeout = 5000');
+        ensureSchemaTables(db);
         ensureSchemaIndexes(db);
         log.info('db', `数据库连接已打开: ${dbFilePath}`);
         return db;
@@ -452,31 +530,48 @@ function getRecommendCandidates(limit = 500) {
 }
 
 /**
- * 获取数据库中最新的记录更新时间（t_info.time 最大值），并补上当前本地时间。
- * 等价于：MAX(time) || strftime(' %H:%M:%S','now','localtime')
- * 空表（MAX 为 NULL）或 time 全为空串时返回 null，由调用方决定兜底策略。
+ * 从状态表 t_update_state 获取上次成功更新时间。
+ * 不再从 t_info.MAX(time) 推算；旧库数据已在 ensureSchemaTables 中一次性迁移。
  * @returns {string|null} - yyyy-MM-dd HH:mm:ss 或 null
  * @throws {Error} - 数据库连接未初始化时抛出异常
  */
 function getLastUpdateTime() {
     if (!db) throw new Error('数据库连接未初始化');
 
-    const row = db.prepare(`
-        SELECT MAX(time) || strftime(' %H:%M:%S', 'now', 'localtime') AS lastUpdateTime
-        FROM t_info
-    `).get();
+    const row = db.prepare(
+        'SELECT last_update_time FROM t_update_state WHERE id = 1'
+    ).get();
 
-    const value = row && row.lastUpdateTime ? String(row.lastUpdateTime).trim() : '';
-    // 空表时 MAX 为 NULL；time 全为空串时拼接结果为纯时间串，均视为无有效更新时间
-    if (!value || value.length < 11 || !/^\d{4}-\d{2}-\d{2}/.test(value)) {
-        return null;
+    const value = row && row.last_update_time ? String(row.last_update_time).trim() : '';
+    if (!value || !isValidUpdateTime(value)) return null;
+    return value;
+}
+
+/**
+ * 记录上次成功更新时间（单行 UPSERT）
+ * @param {string} time - yyyy-MM-dd HH:mm:ss
+ * @returns {string} - 写入后的时间字符串
+ * @throws {Error} - 数据库连接未初始化或时间格式非法时抛出异常
+ */
+function setLastUpdateTime(time) {
+    if (!db) throw new Error('数据库连接未初始化');
+
+    const value = String(time || '').trim();
+    if (!isValidUpdateTime(value)) {
+        throw new Error(`更新时间格式非法: ${value}，期望 yyyy-MM-dd HH:mm:ss`);
     }
+
+    db.prepare(`
+        INSERT INTO t_update_state (id, last_update_time) VALUES (1, ?)
+        ON CONFLICT(id) DO UPDATE SET last_update_time = excluded.last_update_time
+    `).run(value);
     return value;
 }
 
 module.exports = {
     openDatabase,
     closeDatabase,
+    ensureSchemaTables,
     ensureSchemaIndexes,
     base64Decode,
     getInfosByVidList,
@@ -487,5 +582,6 @@ module.exports = {
     getGroupNames,
     getRecentVids,
     getRecommendCandidates,
-    getLastUpdateTime
+    getLastUpdateTime,
+    setLastUpdateTime
 };

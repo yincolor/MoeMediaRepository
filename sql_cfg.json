@@ -37,6 +37,13 @@
                 { "name": "site_name", "type": "TEXT", "comment": "播放链接组来源网站名称" },
                 { "name": "url_list", "type": "TEXT", "comment": "播放链接组的格式化文本（影视名称和m3u8文件URL的格式化文本，存储的是使用base64编码后的字符串）" }
             ]
+        },
+        {
+            "name": "t_update_state",
+            "columns": [
+                { "name": "id", "type": "INTEGER PRIMARY KEY", "comment": "固定为 1 的单行状态表" },
+                { "name": "last_update_time", "type": "TEXT", "comment": "上次成功更新时间（yyyy-MM-dd HH:mm:ss，日期部分为已处理到的更新文件日期）" }
+            ]
         }
     ],
     "indexes": [
